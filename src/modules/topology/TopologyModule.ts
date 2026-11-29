@@ -64,7 +64,7 @@ export class TopologyModule implements IModule, vscode.Disposable {
 
         const storageUri = vscode.Uri.joinPath(
             workspaceFolder.uri,
-            "topologies"
+            "Topologien"
         );
 
         this._store = new TopologyStore(storageUri);

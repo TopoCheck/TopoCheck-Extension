@@ -16,7 +16,10 @@ const output = vscode.window.createOutputChannel("TopoCheck");
 
 export async function submitTopology(store: TopologyStore, config: ConfigModule, topologyId: string, mode: SubmissionMode): Promise<void> {
     const topology = await store.loadTopology(topologyId);
-    const folder = await targetFolder(topology);
+    const folder = await store.getTopologyConfigDirectory(
+        topologyId,
+        mode
+    );
     if (!folder) { return; }
 
     const files = mode === "generate" ? await generatedFiles(store, config, topology) : templateFiles(topology);
@@ -70,8 +73,9 @@ function templateFiles(topology: Topology) {
     return topology.devices
         .filter((device) => device.type !== "pc")
         .map((device) => ({
-            device, name: fileName(device),
-            content: `! ${device.hostname} – eigene Konfiguration\nhostname ${device.hostname}\n!\n`
+            device,
+            name: fileName(device),
+            content: `! ${device.hostname} – eigene Konfiguration:\n`
         }));
 }
 
@@ -81,15 +85,6 @@ function reportWarnings(topology: Topology, warnings: { code: string; message: s
     if (!warnings.length) { output.appendLine("Keine Hinweise."); return; }
     for (const warning of warnings) { output.appendLine(`[${warning.code}] ${warning.message}`); }
     output.show(true);
-}
-
-async function targetFolder(topology: Topology): Promise<vscode.Uri | undefined> {
-    const workspace = vscode.workspace.workspaceFolders?.[0];
-    if (!workspace) {
-        void vscode.window.showErrorMessage("TopoCheck: Bitte zuerst einen Ordner öffnen – dort werden die Konfigurationsdateien abgelegt.");
-        return undefined;
-    }
-    return vscode.Uri.joinPath(workspace.uri, "topocheck", safeName(topology.name));
 }
 
 async function existingFiles(folder: vscode.Uri, names: string[]): Promise<string[]> {

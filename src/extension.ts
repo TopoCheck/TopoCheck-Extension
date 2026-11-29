@@ -1,5 +1,10 @@
+
 import * as vscode from "vscode";
+import * as path from "path";
+
 import { validateConfiguration } from "./validation/configValidator";
+import { compareRoutingConfiguration } from "./validation/routingConfigComparator";
+import { parseCiscoConfig } from "./parser";
 
 import { ModuleRegistry } from "./core/ModuleRegistry";
 import { TopologyModule } from "./modules/topology/TopologyModule";
@@ -10,7 +15,6 @@ import { ExampleModule } from "./example-module/ExampleModule";
 
 export function activate(context: vscode.ExtensionContext): void {
   const registry = new ModuleRegistry();
-
   const topologyModule = new TopologyModule(context);
 
   registry.register(topologyModule);
@@ -35,15 +39,118 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
-    diagnostics.set(
-      document.uri,
-      validateConfiguration(document)
+    diagnostics.set(document.uri, validateConfiguration(document));
+  }
+
+  /**
+   * Findet das Topologie-Gerät, zu dem die geöffnete Konfigurationsdatei gehört.
+   */
+  async function findDeviceForDocument(
+    document: vscode.TextDocument
+  ): Promise<{ topologyId: string; deviceId: string } | undefined> {
+    const currentPath = path.normalize(path.resolve(document.uri.fsPath));
+
+    const topologies = await topologyModule.store.listTopologies();
+
+    for (const topology of topologies) {
+      for (const device of topology.devices) {
+        const configuredPath = device.config?.filePath;
+
+        if (!configuredPath) {
+          continue;
+        }
+
+        const storedPath = path.normalize(path.resolve(configuredPath));
+
+        if (
+          process.platform === "win32"
+            ? currentPath.toLowerCase() === storedPath.toLowerCase()
+            : currentPath === storedPath
+        ) {
+          return {
+            topologyId: topology.id,
+            deviceId: device.id
+          };
+        }
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Führt Syntaxprüfung und Soll-Ist-Vergleich aus.
+   */
+  async function validateCurrentConfiguration(
+    document: vscode.TextDocument
+  ): Promise<void> {
+    if (document.languageId !== "topocheck") {
+      vscode.window.showWarningMessage(
+        "TopoCheck: Bitte öffne eine TopoCheck-Konfigurationsdatei."
+      );
+      return;
+    }
+
+    const matchingDevice = await findDeviceForDocument(document);
+
+    // Wenn keine Zuordnung existiert, wird zumindest die Syntax geprüft.
+    if (!matchingDevice) {
+      validateDocument(document);
+
+      vscode.window.showWarningMessage(
+        "TopoCheck: Kein zugehöriges Topologie-Gerät gefunden. Nur die Syntax wurde geprüft."
+      );
+      return;
+    }
+
+    const expectedDevice = await topologyModule.store.loadNetworkDevice(
+      matchingDevice.topologyId,
+      matchingDevice.deviceId
+    );
+
+    if (!expectedDevice) {
+      validateDocument(document);
+
+      vscode.window.showWarningMessage(
+        "TopoCheck: Die Soll-Konfiguration des Geräts konnte nicht geladen werden."
+      );
+      return;
+    }
+
+    // Syntaxprüfung mit dem tatsächlichen Gerätetyp und der Geräte-ID.
+    const syntaxDiagnostics = validateConfiguration(document, {
+      deviceId: expectedDevice.id,
+      deviceType: expectedDevice.type
+    });
+
+    // Tatsächliche Konfiguration einlesen.
+    const parseResult = parseCiscoConfig(document.getText(), {
+      deviceId: expectedDevice.id,
+      deviceType: expectedDevice.type
+    });
+
+    const comparisonDiagnostics = parseResult.device
+      ? compareRoutingConfiguration(
+        document,
+        expectedDevice,
+        parseResult.device
+      )
+      : [];
+
+    // Syntax- und Vergleichsfehler gemeinsam anzeigen.
+    diagnostics.set(document.uri, [
+      ...syntaxDiagnostics,
+      ...comparisonDiagnostics
+    ]);
+
+    vscode.window.showInformationMessage(
+      `TopoCheck: Prüfung abgeschlossen. ${syntaxDiagnostics.length} Syntaxfehler und ${comparisonDiagnostics.length} Vergleichsfehler gefunden.`
     );
   }
 
   const validateCommand = vscode.commands.registerCommand(
     "topocheck.validate",
-    () => {
+    async () => {
       const editor = vscode.window.activeTextEditor;
 
       if (!editor) {
@@ -53,26 +160,22 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
 
-      validateDocument(editor.document);
-
-      vscode.window.showInformationMessage(
-        "TopoCheck: Konfiguration wurde geprüft."
-      );
+      await validateCurrentConfiguration(editor.document);
     }
   );
 
-  const openListener = vscode.workspace.onDidOpenTextDocument(
-    validateDocument
-  );
+  const openListener =
+    vscode.workspace.onDidOpenTextDocument(validateDocument);
 
   const changeListener =
-    vscode.workspace.onDidChangeTextDocument((event) => {
-      validateDocument(event.document);
-    });
+    vscode.workspace.onDidChangeTextDocument(event =>
+      validateDocument(event.document)
+    );
 
-  const closeListener = vscode.workspace.onDidCloseTextDocument(
-    (document) => diagnostics.delete(document.uri)
-  );
+  const closeListener =
+    vscode.workspace.onDidCloseTextDocument(document =>
+      diagnostics.delete(document.uri)
+    );
 
   if (vscode.window.activeTextEditor) {
     validateDocument(vscode.window.activeTextEditor.document);
@@ -86,4 +189,4 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 }
 
-export function deactivate(): void {}
+export function deactivate(): void { }

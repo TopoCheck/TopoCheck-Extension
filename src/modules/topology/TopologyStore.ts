@@ -955,7 +955,7 @@ export class TopologyStore implements vscode.Disposable {
 
         const generatedDirectory = vscode.Uri.joinPath(
             topologyDirectory,
-            "Generated Configs"
+            "Generierte Konfigurationen"
         );
 
         await this.fileWriter.createDirectory(generatedDirectory);
@@ -1008,4 +1008,27 @@ export class TopologyStore implements vscode.Disposable {
             });
         }
     }
+
+    public async getTopologyConfigDirectory(
+        topologyId: string,
+        mode: "generate" | "write"
+    ): Promise<vscode.Uri> {
+        const topology = await this.loadTopology(topologyId);
+        const topologyDirectory = await this.getTopologyDirectory(topology);
+
+        const folderName =
+            mode === "generate"
+                ? "Generierte Konfigurationen"
+                : "Eigene Konfigurationen";
+
+        const configDirectory = vscode.Uri.joinPath(
+            topologyDirectory,
+            folderName
+        );
+
+        await this.fileWriter.createDirectory(configDirectory);
+
+        return configDirectory;
+    }
+
 }
