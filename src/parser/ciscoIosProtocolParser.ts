@@ -25,6 +25,7 @@ export class CiscoIosProtocolParser {
   private currentOspf: OspfProcessConfiguration | undefined;
   private currentRip = false;
   private ripVersion: number | undefined;
+  private ripSelectionSeen = false;
   private blocked = false;
 
   public constructor(private readonly deviceType: DeviceType, deviceId: string) {
@@ -55,7 +56,7 @@ export class CiscoIosProtocolParser {
     return [
       ...(this.vlan.vlans.length ? [this.vlan] : []),
       ...(this.ospf.processes.length ? [this.ospf] : []),
-      ...(this.rip.networks.length ? [this.rip] : []),
+      ...(this.ripSelectionSeen ? [this.rip] : []),
       ...(this.routes.routes.length ? [this.routes] : [])
     ];
   }
@@ -90,6 +91,11 @@ export class CiscoIosProtocolParser {
       if (this.deviceType !== DeviceType.Router) {
         report("error", "RIP requires a router in the H1c model.");
       } else {
+        if (!this.ripSelectionSeen) {
+          this.rip.noAutoSummary = false;
+        }
+
+        this.ripSelectionSeen = true;
         this.currentRip = true;
         this.blocked = false;
       }
@@ -154,7 +160,7 @@ export class CiscoIosProtocolParser {
       return true;
     }
     if (childCommand) {
-      report("error", `Der Befehl benötigt einen passenden VLAN- oder OSPF-Abschnitt: ${command}`);
+      report("error", `Der Befehl benötigt einen passenden VLAN-, RIP- oder OSPF-Abschnitt: ${command}`);
       return true;
     }
     return false;
@@ -207,10 +213,12 @@ export class CiscoIosProtocolParser {
       }
 
       this.ripVersion = Number(versionMatch[1]);
+      this.rip.version = Number(versionMatch[1]) as 1 | 2;
       return;
     }
 
     if (command === "no auto-summary") {
+      this.rip.noAutoSummary = true;
       return;
     }
 
