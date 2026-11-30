@@ -18,7 +18,16 @@ import {
     Position,
     Topology,
 } from "./models";
-import { AclProtocol, DhcpProtocol, NatProtocol, OspfProtocol, PatProtocol, RipProtocol, StaticRouteProtocol } from "../../models/ciscoProtocols";
+import {
+    AclProtocol,
+    DhcpProtocol,
+    DhcpPoolConfiguration,
+    NatProtocol,
+    OspfProtocol,
+    PatProtocol,
+    RipProtocol,
+    StaticRouteProtocol
+} from "../../models/ciscoProtocols";
 
 /** Arten von Änderungen auf die andere module reagieren können. */
 export enum TopologyChangeType {
@@ -520,9 +529,12 @@ export class TopologyStore implements vscode.Disposable {
                     if (protocol instanceof DhcpProtocol) {
                         return {
                             ...base,
-                            dhcp: protocol.pools.map((pool) => ({
+                            dhcp: protocol.pools.map(pool => ({
                                 name: pool.name,
                                 interfaceName: pool.interfaceName,
+                                network: pool.network,
+                                subnetMask: pool.subnetMask,
+                                defaultRouter: pool.defaultRouter,
                                 dnsServer: pool.dnsServer,
                                 excludedAddresses: pool.excludedAddresses
                                     ? [...pool.excludedAddresses]

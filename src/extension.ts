@@ -4,6 +4,9 @@ import * as path from "path";
 
 import { validateConfiguration } from "./validation/configValidator";
 import { compareRoutingConfiguration } from "./validation/routingConfigComparator";
+import { compareBasicConfiguration } from "./validation/basicConfigComparator";
+import { compareDhcpConfiguration } from "./validation/dhcpConfigComparator";
+import { compareStaticRouteConfiguration } from "./validation/staticRouteComparator";
 import { parseCiscoConfig } from "./parser";
 
 import { ModuleRegistry } from "./core/ModuleRegistry";
@@ -130,12 +133,13 @@ export function activate(context: vscode.ExtensionContext): void {
     });
 
     const comparisonDiagnostics = parseResult.device
-      ? compareRoutingConfiguration(
-        document,
-        expectedDevice,
-        parseResult.device
-      )
-      : [];
+        ? [
+            ...compareRoutingConfiguration(document, expectedDevice, parseResult.device),
+            ...compareBasicConfiguration(document, expectedDevice, parseResult.device),
+            ...compareDhcpConfiguration(document, expectedDevice, parseResult.device),
+            ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device)
+        ]
+        : [];
 
     // Syntax- und Vergleichsfehler gemeinsam anzeigen.
     diagnostics.set(document.uri, [
@@ -165,12 +169,14 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   const openListener =
-    vscode.workspace.onDidOpenTextDocument(validateDocument);
+    vscode.workspace.onDidOpenTextDocument(document => {
+      void validateCurrentConfiguration(document);
+    });
 
   const changeListener =
-    vscode.workspace.onDidChangeTextDocument(event =>
-      validateDocument(event.document)
-    );
+    vscode.workspace.onDidChangeTextDocument(event => {
+      void validateCurrentConfiguration(event.document);
+    });
 
   const closeListener =
     vscode.workspace.onDidCloseTextDocument(document =>
