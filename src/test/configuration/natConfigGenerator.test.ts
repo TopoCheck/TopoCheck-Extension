@@ -153,8 +153,14 @@ suite("NAT and PAT configuration generation", () => {
         draft.protocols.push(
             { type: ProtocolType.Nat, enabled: true, nat },
             { type: ProtocolType.Dhcp, enabled: true, dhcp: { pools: [
-                { name: "LAN", interfaceName: router.interfaces[0].name, excludedAddresses: ["192.168.1.1"] }
-            ] } },
+            {
+                name: "LAN",
+                interfaceName: router.interfaces[0].name,
+                network: "192.168.1.0",
+                subnetMask: "255.255.255.0",
+                defaultRouter: "192.168.1.1",
+                excludedAddresses: ["192.168.1.1"]
+            }            ] } },
             { type: ProtocolType.StaticRoute, enabled: true, staticRoutes: { routes: [
                 { destination: "0.0.0.0", subnetMask: "0.0.0.0", nextHop: "203.0.113.2" }
             ] } },

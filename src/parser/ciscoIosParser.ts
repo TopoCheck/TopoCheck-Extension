@@ -41,7 +41,8 @@ export function parseCiscoConfig(
       consolePassword: undefined as string | undefined,
       vtyPassword: undefined as string | undefined
   };
-
+  let username: string | undefined;
+  let bannerText: string | undefined;
   let enableSecret: string | undefined;
   let domainName: string | undefined;
   let noDomainLookup = false;
@@ -52,13 +53,28 @@ export function parseCiscoConfig(
     subnetMask?: string;
     defaultRouter?: string;
     dnsServer?: string;
-} | undefined;
+  } | undefined;
+
 
 const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
+// DHCP-Pools werden zunächst gesammelt und später mit den Interfaces abgeglichen.
+const pendingDhcpPools: {
+    line: number;
+    name: string;
+    network: string;
+    subnetMask: string;
+    defaultRouter: string;
+    dnsServer?: string;
+    excludedAddresses: string[];
+}[] = [];
+
   // Unsupported sections must not leak their child commands into a previous interface.
   let unsupportedSection = false;
-  let banner: { delimiter: string; line: number } | undefined;
-  let lines: string[] = [];
+  let banner: {
+      delimiter: string;
+      line: number;
+      content: string[];
+  } | undefined;  let lines: string[] = [];
   const report = (line: number, severity: ParserDiagnostic["severity"], message: string) => {
     diagnostics.push({ line, severity, message, command: lines[line - 1]?.trim() });
   };
@@ -80,59 +96,35 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
   const protocolParser = new CiscoIosProtocolParser(options.deviceType, options.deviceId.trim());
   let pendingExcludedAddresses: string[] = [];
   const finishDhcpPool = (line: number): void => {
-    if (!currentDhcpPool) {
-        return;
-    }
+      if (!currentDhcpPool) {
+          return;
+      }
 
-    if (
-        currentDhcpPool.network &&
-        currentDhcpPool.subnetMask &&
-        currentDhcpPool.defaultRouter
-    ) {
-        const matchingInterface = [...interfaces.values()].find((item) => {
-            if (!item.ipAddress || !item.subnetMask) {
-                return false;
-            }
+      if (
+          currentDhcpPool.network &&
+          currentDhcpPool.subnetMask &&
+          currentDhcpPool.defaultRouter
+      ) {
+          pendingDhcpPools.push({
+              line,
+              name: currentDhcpPool.name,
+              network: currentDhcpPool.network,
+              subnetMask: currentDhcpPool.subnetMask,
+              defaultRouter: currentDhcpPool.defaultRouter,
+              dnsServer: currentDhcpPool.dnsServer,
+              excludedAddresses: [...pendingExcludedAddresses]
+          });
+      } else {
+          report(
+              line,
+              "error",
+              `DHCP-Pool ${currentDhcpPool.name} ist unvollständig.`
+          );
+      }
 
-            const networkAddress = item.ipAddress
-                .split(".")
-                .map(Number)
-                .map((part, index) =>
-                    part & Number(currentDhcpPool!.subnetMask!.split(".")[index])
-                )
-                .join(".");
-
-            return (
-                networkAddress === currentDhcpPool!.network &&
-                item.ipAddress === currentDhcpPool!.defaultRouter
-            );
-        });
-
-        if (!matchingInterface) {
-            report(
-                line,
-                "error",
-                `Kein passendes Interface für DHCP-Pool ${currentDhcpPool.name} gefunden.`
-            );
-        } else {
-            dhcpProtocol.pools.push({
-                name: currentDhcpPool.name,
-                interfaceName: matchingInterface.name,
-                dnsServer: currentDhcpPool.dnsServer,
-                excludedAddresses: [...pendingExcludedAddresses]
-            });
-        }
-    } else {
-        report(
-            line,
-            "error",
-            `DHCP-Pool ${currentDhcpPool.name} ist unvollständig.`
-        );
-    }
-
-    currentDhcpPool = undefined;
-    pendingExcludedAddresses = [];
-};  
+      currentDhcpPool = undefined;
+      pendingExcludedAddresses = [];
+  }; 
   for (const [index, rawLine] of lines.entries()) {
     const line = index + 1;
     let command = rawLine.trim();
@@ -146,10 +138,17 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
         continue;
     }
     if (banner) {
-      if (command.includes(banner.delimiter)) {
-        banner = undefined;
-      }
-      continue;
+        const delimiterIndex = rawLine.indexOf(banner.delimiter);
+
+        if (delimiterIndex >= 0) {
+            banner.content.push(rawLine.slice(0, delimiterIndex));
+            bannerText = banner.content.join("\n").trim();
+            banner = undefined;
+        } else {
+            banner.content.push(rawLine);
+        }
+
+        continue;
     }
     if (!command) {
       continue;
@@ -188,28 +187,34 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
             report(line, "error", "Ungültige Banner-Syntax.");
         } else {
             const delimiter = match[2];
+            const content = match[3];
 
-            if (match[3].includes(delimiter)) {
-                continue;
+            const delimiterIndex = content.indexOf(delimiter);
+
+            if (delimiterIndex >= 0) {
+                bannerText = content.slice(0, delimiterIndex).trim();
+            } else {
+                banner = {
+                    delimiter,
+                    line,
+                    content: [content]
+                };
             }
-
-            banner = { delimiter, line };
         }
 
         continue;
     }
 
     // Line-Konfiguration
-    const lineMatch = /^line (console 0|vty 0 4)$/.exec(command);
-
+    const lineMatch = /^line (console 0|vty \d+ \d+)$/.exec(command);
     if (lineMatch) {
         currentInterface = undefined;
         protocolParser.resetContext();
         unsupportedSection = false;
-
-        currentLineContext = lineMatch[1] === "console 0"
-            ? "console"
-            : "vty";
+    
+        currentLineContext = lineMatch[1].startsWith("console")
+          ? "console"
+          : "vty";
 
         continue;
     }
@@ -227,7 +232,7 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
             continue;
         }
 
-        if (command === "login") {
+        if (command === "login" || command === "login local") {
             continue;
         }
 
@@ -260,6 +265,18 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
         report(line, "error", "Erwartet: hostname <Name> mit Buchstaben, Ziffern, Punkt, Bindestrich oder Unterstrich.");
       }
       continue;
+    }
+
+    // Username erkennen
+    const usernameMatch = /^username\s+(\S+)(?:\s+.*)?$/.exec(command);
+
+    if (usernameMatch) {
+        username = usernameMatch[1];
+        currentInterface = undefined;
+        currentLineContext = undefined;
+        protocolParser.resetContext();
+        unsupportedSection = false;
+        continue;
     }
 
     const domainMatch = /^ip domain-name (\S+)$/.exec(command);
@@ -299,51 +316,55 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
       }
 
       // DHCP pool
-      const dhcpPoolMatch = /^ip dhcp pool (\S+)$/.exec(command);
+const dhcpPoolMatch = /^ip dhcp pool (\S+)$/.exec(command);
 
-      if (dhcpPoolMatch) {
-          currentInterface = undefined;
-          protocolParser.resetContext();
-          unsupportedSection = false;
+if (dhcpPoolMatch) {
+    // Vorherigen DHCP-Pool abschließen.
+    if (currentDhcpPool) {
+        finishDhcpPool(line);
+    }
 
-          currentDhcpPool = {
-              name: dhcpPoolMatch[1]
-          };
+    currentInterface = undefined;
+    protocolParser.resetContext();
+    unsupportedSection = false;
 
-          pendingExcludedAddresses = [];
-          continue;
-      }
+    currentDhcpPool = {
+        name: dhcpPoolMatch[1]
+    };
 
-      // DHCP pool commands
-      if (currentDhcpPool) {
-          const networkMatch =
-              /^network (\S+) (\S+)$/.exec(command);
+    continue;
+}
 
-          const routerMatch =
-              /^default-router (\S+)$/.exec(command);
+// DHCP pool commands
+if (currentDhcpPool) {
+    const networkMatch =
+        /^network (\S+) (\S+)$/.exec(command);
 
-          const dnsMatch =
-              /^dns-server (\S+)$/.exec(command);
+    const routerMatch =
+        /^default-router (\S+)$/.exec(command);
 
-          if (networkMatch) {
-              currentDhcpPool.network = networkMatch[1];
-              currentDhcpPool.subnetMask = networkMatch[2];
-              continue;
-          }
+    const dnsMatch =
+        /^dns-server (\S+)$/.exec(command);
 
-          if (routerMatch) {
-              currentDhcpPool.defaultRouter = routerMatch[1];
-              continue;
-          }
+    if (networkMatch) {
+        currentDhcpPool.network = networkMatch[1];
+        currentDhcpPool.subnetMask = networkMatch[2];
+        continue;
+    }
 
-          if (dnsMatch) {
-              currentDhcpPool.dnsServer = dnsMatch[1];
-              continue;
-          }
+    if (routerMatch) {
+        currentDhcpPool.defaultRouter = routerMatch[1];
+        continue;
+    }
 
-          report(line, "warning", `Unbekannter DHCP-Befehl: ${command}`);
-          continue;
-      }
+    if (dnsMatch) {
+        currentDhcpPool.dnsServer = dnsMatch[1];
+        continue;
+    }
+
+    report(line, "warning", `Unbekannter DHCP-Befehl: ${command}`);
+    continue;
+}
 
     if (/^interface(?:\s|$)/.test(command)) {
       protocolParser.resetContext();
@@ -427,6 +448,56 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
     }
   }
 
+  // Letzten DHCP-Pool auch ohne expliziten exit-Befehl verarbeiten.
+  if (currentDhcpPool) {
+      finishDhcpPool(lines.length);
+  }
+
+  // Alle DHCP-Pools nach dem Einlesen der Interfaces zuordnen.
+  for (const pool of pendingDhcpPools) {
+      const matchingInterface = [...interfaces.values()].find((item) => {
+          if (!item.ipAddress || !item.subnetMask) {
+              return false;
+          }
+
+          const networkAddress = item.ipAddress
+              .split(".")
+              .map(Number)
+              .map((part, index) =>
+                  part & Number(pool.subnetMask.split(".")[index])
+              )
+              .join(".");
+
+          return (
+              networkAddress === pool.network &&
+              item.ipAddress === pool.defaultRouter &&
+              item.subnetMask === pool.subnetMask
+          );
+      });
+
+      if (!matchingInterface) {
+          report(
+              pool.line,
+              "error",
+              `Kein passendes Interface für DHCP-Pool ${pool.name} gefunden.`
+          );
+      } else {
+          dhcpProtocol.pools.push({
+              name: pool.name,
+              interfaceName: matchingInterface.name,
+              network: pool.network,
+              subnetMask: pool.subnetMask,
+              defaultRouter: pool.defaultRouter,
+              dnsServer: pool.dnsServer,
+              excludedAddresses: pool.excludedAddresses
+          });
+      }
+  }
+
+  if (banner) {
+    report(banner.line, "error", `Banner ist nicht abgeschlossen; Trennzeichen ${banner.delimiter} fehlt.`);
+  }
+
   if (banner) {
     report(banner.line, "error", `Banner ist nicht abgeschlossen; Trennzeichen ${banner.delimiter} fehlt.`);
   }
@@ -439,9 +510,11 @@ const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
       hostname,
       type: options.deviceType,
       domainName,
+      username,
       enableSecret,
       consolePassword: lineCredentials.consolePassword,
-      vtyPassword: lineCredentials.vtyPassword
+      vtyPassword: lineCredentials.vtyPassword,
+      banner: bannerText
   });
   for (const networkInterface of interfaces.values()) {
     device.addInterface(networkInterface);

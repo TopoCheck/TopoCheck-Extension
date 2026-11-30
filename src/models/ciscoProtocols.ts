@@ -31,6 +31,11 @@ export class StaticRouteProtocol extends NetworkProtocol {
 export interface DhcpPoolConfiguration {
   name: string;
   interfaceName: string;
+
+  network: string;
+  subnetMask: string;
+  defaultRouter: string;
+
   dnsServer?: string;
   excludedAddresses?: string[];
 }
