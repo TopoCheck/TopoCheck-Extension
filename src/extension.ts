@@ -7,7 +7,7 @@ import { compareRoutingConfiguration } from "./validation/routingConfigComparato
 import { compareBasicConfiguration } from "./validation/basicConfigComparator";
 import { compareDhcpConfiguration } from "./validation/dhcpConfigComparator";
 import { compareStaticRouteConfiguration } from "./validation/staticRouteComparator";
-import { checkUnmappedSwitchConfiguration, compareSwitchingConfiguration } from "./validation/switchingConfigComparator";
+import { checkUnmappedSwitchConfiguration, compareSwitchingConfiguration, looksLikeSwitchConfig } from "./validation/switchingConfigComparator";
 import { DeviceType } from "./models/deviceType";
 import { parseCiscoConfig } from "./parser";
 
@@ -100,12 +100,14 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Wenn keine Zuordnung existiert, wird zumindest die Syntax geprüft.
     if (!matchingDevice) {
-      validateDocument(document);
-
-      // H4b: Switch-Dateien ohne Zuordnung bekommen zumindest die Plausibilitätsprüfung.
-      const switchingDiagnostics = checkUnmappedSwitchConfiguration(document);
-      if (switchingDiagnostics.length > 0) {
-        diagnostics.set(document.uri, [...(diagnostics.get(document.uri) ?? []), ...switchingDiagnostics]);
+      // Ohne Zuordnung ist der Gerätetyp unbekannt: Switch-Dateien nicht als Router prüfen.
+      if (looksLikeSwitchConfig(document.getText())) {
+        diagnostics.set(document.uri, [
+          ...validateConfiguration(document, { deviceId: document.uri.toString(), deviceType: DeviceType.Switch }),
+          ...checkUnmappedSwitchConfiguration(document)
+        ]);
+      } else {
+        validateDocument(document);
       }
 
       vscode.window.showWarningMessage(
@@ -141,22 +143,22 @@ export function activate(context: vscode.ExtensionContext): void {
     });
 
     const comparisonDiagnostics = parseResult.device
-      ? [
-        ...compareRoutingConfiguration(document, expectedDevice, parseResult.device),
-        ...compareBasicConfiguration(document, expectedDevice, parseResult.device),
-        ...compareDhcpConfiguration(document, expectedDevice, parseResult.device),
-        ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device),
-        // H4b: VLAN-, STP/RSTP- und EtherChannel-Prüfung gegen die H3b-Planung.
-        ...(expectedDevice.type === DeviceType.Switch
-          ? await compareSwitchingConfiguration(
-            document,
-            await topologyModule.store.loadTopology(matchingDevice.topologyId),
-            matchingDevice.deviceId,
-            parseResult.device
-          )
-          : [])
-      ]
-      : [];
+        ? [
+            ...compareRoutingConfiguration(document, expectedDevice, parseResult.device),
+            ...compareBasicConfiguration(document, expectedDevice, parseResult.device),
+            ...compareDhcpConfiguration(document, expectedDevice, parseResult.device),
+            ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device),
+            // H4b: VLAN-, STP/RSTP- und EtherChannel-Prüfung gegen die H3b-Planung.
+            ...(expectedDevice.type === DeviceType.Switch
+              ? await compareSwitchingConfiguration(
+                  document,
+                  await topologyModule.store.loadTopology(matchingDevice.topologyId),
+                  matchingDevice.deviceId,
+                  parseResult.device
+                )
+              : [])
+        ]
+        : [];
 
     // Syntax- und Vergleichsfehler gemeinsam anzeigen.
     diagnostics.set(document.uri, [

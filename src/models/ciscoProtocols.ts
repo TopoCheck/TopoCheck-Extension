@@ -75,13 +75,13 @@ export interface RipNetworkConfiguration {
 }
 
 export class RipProtocol extends NetworkProtocol {
-  public readonly networks: RipNetworkConfiguration[] = [];
-  public version: 1 | 2 = 2;
-  public noAutoSummary = true;
+    public readonly networks: RipNetworkConfiguration[] = [];
+    public version: 1 | 2 = 2;
+    public noAutoSummary = true;
 
-  public constructor(id: string) {
-    super({ id, type: ProtocolType.Rip });
-  }
+    public constructor(id: string) {
+        super({ id, type: ProtocolType.Rip });
+    }
 }
 
 export interface Ipv4AclRule {
@@ -185,3 +185,4 @@ export class SpanningTreeProtocol extends NetworkProtocol {
     this.mode = mode;
   }
 }
+

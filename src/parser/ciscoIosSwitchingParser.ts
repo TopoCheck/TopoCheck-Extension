@@ -1,7 +1,10 @@
 /**
  * H4b: Switching-Befehle, die über VLAN und switchport hinausgehen:
- *   global: spanning-tree mode / vlan ... priority|root / portfast default / portfast bpduguard default
+ *   global:    spanning-tree mode / vlan … priority|root / portfast default / portfast bpduguard default
  *   Interface: channel-group, spanning-tree portfast, spanning-tree bpduguard
+ *
+ * Der Parser prüft nur Syntax und Wertebereiche (wie IOS beim Eintippen).
+ * Ob die Konfiguration zur Topologie passt, prüft src/validation/switching.
  */
 
 import { DeviceType, InterfaceType, NetworkInterface } from "../models";
@@ -71,6 +74,7 @@ export function parseGlobalSpanningTree(command: string, state: SpanningTreeStat
         if (negated) { vlans.forEach((vlan) => delete state.priorities[vlan]); return; }
         const priority = Number(value);
         if (!/^\d+$/.test(value) || priority > MAX_PRIORITY || priority % PRIORITY_STEP !== 0) {
+            // IOS lehnt den Befehl ab; die unteren 12 Bit der Bridge-ID sind für die VLAN-ID reserviert.
             report("error", `Ungültige Bridge-Priority ${value}: erlaubt sind 0–61440 in Schritten von 4096 (z. B. 4096, 8192, 24576).`);
             return;
         }
