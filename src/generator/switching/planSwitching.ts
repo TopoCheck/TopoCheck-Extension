@@ -173,6 +173,7 @@ function planPort(
         return {
             ...base,
             role: "unused",
+            description: "UNUSED",
             switchport: vlanEnabled ? { mode: "access", accessVlan: ctx.options.blackholeVlan } : undefined,
             nonegotiate: false,
             portfast: false,
@@ -183,6 +184,7 @@ function planPort(
 
     const peerHasSubinterfaces = (peer.iface.subinterfaceVlans?.length ?? 0) > 0;
     const mode = resolveMode(iface.portMode ?? "auto", peer, peerHasSubinterfaces);
+    const description = `Link to ${peer.device.hostname} ${peer.iface.name}`;
     const warn = (code: SwitchingWarning["code"], message: string) =>
         ctx.warnings.push({ code, message: `${device.hostname} ${iface.name}: ${message}`, deviceId: device.id, interfaceId: iface.id });
 
@@ -199,6 +201,7 @@ function planPort(
         return {
             ...base,
             role: "trunk",
+            description,
             switchport: vlanEnabled ? trunkSwitchport(allowed, ctx.nativeVlan) : undefined,
             nonegotiate: vlanEnabled,
             portfast: false,
@@ -216,6 +219,7 @@ function planPort(
     return {
         ...base,
         role: "access",
+        description,
         switchport: vlanEnabled ? { mode: "access", ...(accessVlan !== undefined ? { accessVlan } : {}) } : undefined,
         nonegotiate: false,
         portfast: edge,

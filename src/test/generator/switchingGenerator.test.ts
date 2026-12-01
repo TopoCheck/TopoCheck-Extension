@@ -13,6 +13,7 @@ import {
 } from "../../generator/switching";
 import type { NetworkInterface } from "../../models/networkInterface";
 import { parseCiscoConfig } from "../../parser";
+import { SpanningTreeProtocol } from "../../models/ciscoProtocols";
 
 
 // Testtopologie (Demo-Szenario)
@@ -275,17 +276,25 @@ suite("H3b Switching-Generator – Cisco-IOS-Ausgabe", () => {
         assert.deepStrictEqual(first, second);
     });
 
-    test("Round-Trip: der TopoCheck-Parser liest VLANs und Switchports der erzeugten Konfiguration identisch ein", () => {
+    test("Round-Trip: der TopoCheck-Parser liest die erzeugte Konfiguration vollständig und identisch ein", () => {
         const plan = sw(planSwitching(demoTopology()), "SW2");
         const result = parseCiscoConfig(renderSwitchIos(plan), { deviceId: "sw2", deviceType: DeviceType.Switch });
         assert.ok(result.device);
-        assert.deepStrictEqual(result.diagnostics.filter((d) => d.severity === "error"), []);
+        assert.deepStrictEqual(result.diagnostics, [], "die Musterlösung erzeugt keine einzige Parser-Meldung");
         for (const planned of plan.ports) {
             const parsed: NetworkInterface | undefined = result.device.interfaces.find((i) => i.name === planned.name);
             assert.ok(parsed, `${planned.name} nicht geparst`);
-            assert.deepStrictEqual(parsed.switchport, planned.switchport, planned.name);
+            const expectedSwitchport = planned.switchport && { ...planned.switchport, ...(planned.nonegotiate ? { nonegotiate: true } : {}) };
+            assert.deepStrictEqual(parsed.switchport, expectedSwitchport, planned.name);
             assert.strictEqual(parsed.enabled, !planned.shutdown, planned.name);
+            assert.deepStrictEqual(parsed.channelGroup,
+                planned.channelGroup === undefined ? undefined : { group: planned.channelGroup, mode: planned.channelMode }, planned.name);
+            assert.strictEqual(parsed.spanningTree?.portfast ?? false, planned.portfast, planned.name);
+            assert.strictEqual(parsed.spanningTree?.bpduGuard ?? false, planned.bpduGuard, planned.name);
         }
+        const stp = result.device.protocols.find((p): p is SpanningTreeProtocol => p instanceof SpanningTreeProtocol);
+        assert.strictEqual(stp?.mode, plan.stp.mode);
+        for (const vlan of plan.stp.vlans) { assert.strictEqual(stp?.priorities[vlan], plan.stp.priority); }
     });
 });
 

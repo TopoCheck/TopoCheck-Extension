@@ -75,13 +75,13 @@ export interface RipNetworkConfiguration {
 }
 
 export class RipProtocol extends NetworkProtocol {
-    public readonly networks: RipNetworkConfiguration[] = [];
-    public version: 1 | 2 = 2;
-    public noAutoSummary = true;
+  public readonly networks: RipNetworkConfiguration[] = [];
+  public version: 1 | 2 = 2;
+  public noAutoSummary = true;
 
-    public constructor(id: string) {
-        super({ id, type: ProtocolType.Rip });
-    }
+  public constructor(id: string) {
+    super({ id, type: ProtocolType.Rip });
+  }
 }
 
 export interface Ipv4AclRule {
@@ -145,5 +145,43 @@ export interface SwitchportConfiguration {
   nativeVlan?: number;
   /** Undefined means IOS default (all VLANs); [] means none. */
   allowedVlans?: number[];
+  /** switchport nonegotiate: DTP ist abgeschaltet. */
+  nonegotiate?: boolean;
 }
 
+/** LACP: active/passive, PAgP: desirable/auto, statisch: on. */
+export type ChannelGroupMode = "active" | "passive" | "on" | "desirable" | "auto";
+
+export interface ChannelGroupConfiguration {
+  group: number;
+  mode: ChannelGroupMode;
+}
+
+/** Spanning-Tree-Einstellungen eines einzelnen Ports. */
+export interface PortSpanningTreeConfiguration {
+  portfast?: boolean;
+  bpduGuard?: boolean;
+}
+
+export type SpanningTreeMode = "pvst" | "rapid-pvst" | "mst";
+
+/**
+ * Globale Spanning-Tree-Konfiguration eines Switches.
+ * mode undefined = kein "spanning-tree mode"-Befehl, IOS verwendet dann PVST+.
+ */
+export class SpanningTreeProtocol extends NetworkProtocol {
+  public mode: SpanningTreeMode | undefined;
+  /** spanning-tree vlan <liste> priority <wert>, je VLAN. */
+  public readonly priorities: Record<number, number> = {};
+  /** spanning-tree vlan <liste> root primary|secondary (IOS-Makro), je VLAN. */
+  public readonly rootMacros: Record<number, "primary" | "secondary"> = {};
+  /** spanning-tree portfast default: PortFast auf allen Access-Ports. */
+  public portfastDefault = false;
+  /** spanning-tree portfast bpduguard default: BPDU Guard auf allen PortFast-Ports. */
+  public bpduGuardDefault = false;
+
+  public constructor(id: string, mode?: SpanningTreeMode) {
+    super({ id, type: mode === "rapid-pvst" ? ProtocolType.Rstp : ProtocolType.Stp });
+    this.mode = mode;
+  }
+}
