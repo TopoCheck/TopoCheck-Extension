@@ -11,9 +11,17 @@ const switchport = key("switchport", [
   key("access", [key("vlan")]),
   key("trunk", [key("native", [key("vlan")]), key("allowed", [key("vlan", [
     key("add"), key("remove"), key("except"), key("all"), key("none")
-  ])])])
+  ])])]),
+  key("nonegotiate")
 ]);
-const interfaceChildren = [key("description", undefined, "text"), key("shutdown"), switchport];
+// Ein gemeinsamer Eintrag für globale und Interface-Formen, sonst wäre "span" mehrdeutig.
+const spanningTree = key("spanning-tree", [
+  key("mode", [key("pvst"), key("rapid-pvst"), key("mst")]),
+  key("vlan"),
+  key("portfast", [key("default"), key("bpduguard", [key("default")]), key("trunk"), key("edge"), key("disable")]),
+  key("bpduguard", [key("enable"), key("disable")])
+]);
+const interfaceChildren = [key("description", undefined, "text"), key("shutdown"), switchport, key("channel-group")];
 const ospfChildren = [key("router-id"), key("network"), key("passive-interface", [key("default")], "interface")];
 const ripChildren = [
   key("version"),
@@ -27,11 +35,12 @@ export function expandCiscoCommand(command: string, context: CommandContext): {
 } {
   const original = command;
   const ip = key("ip", [address, key("route", undefined, "route")]);
-  const no = key("no", [key("shutdown"), key("description"), key("switchport"),
+  const no = key("no", [key("shutdown"), key("description"), key("switchport", [key("nonegotiate")]),
+  key("channel-group"), key("spanning-tree", [key("portfast"), key("bpduguard")]),
   key("ip", [address]), key("passive-interface", [key("default")], "interface")]);
   const globals = [key("hostname"), key("interface", undefined, "interface"), ip, no,
   key("router", [key("ospf"), key("rip")]), key("vlan"), key("end"), key("exit"),
-  key("configure", [key("terminal")]), key("banner", undefined, "text")];
+  key("configure", [key("terminal")]), key("banner", undefined, "text"), spanningTree];
   const local =
     context === "interface" ? interfaceChildren :
       context === "ospf" ? ospfChildren :
@@ -91,11 +100,11 @@ export function expandCiscoCommand(command: string, context: CommandContext): {
 }
 
 function expandInterfaceName(value: string): string {
-  const match = /^([A-Za-z]+)(\d+(?:\/\d+)*(?:\.\d+)?)$/.exec(value);
+  const match = /^([A-Za-z-]+)(\d+(?:\/\d+)*(?:\.\d+)?)$/.exec(value);
   if (!match) {
     return value;
   }
-  const types = ["Ethernet", "FastEthernet", "GigabitEthernet", "Loopback", "Vlan", "Serial", "Null"];
+  const types = ["Ethernet", "FastEthernet", "GigabitEthernet", "Loopback", "Vlan", "Serial", "Null", "Port-channel"];
   const matches = types.filter((type) => type.toLowerCase().startsWith(match[1].toLowerCase()));
   return matches.length === 1 ? `${matches[0]}${match[2]}` : value;
 }

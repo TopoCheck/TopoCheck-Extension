@@ -3,8 +3,12 @@ import { CiscoIosProtocolParser, isIpv4Mask, parseSwitchport } from "./ciscoIosP
 import { expandCiscoCommand } from "./ciscoIosAbbreviations";
 import { isValidIpv4Address } from "../models/ipv4";
 import {
-    DhcpProtocol
+    DhcpProtocol, SpanningTreeProtocol
 } from "../models/ciscoProtocols";
+import {
+  createSpanningTreeState, isGlobalSpanningTreeCommand, isInterfaceSwitchingCommand,
+  parseGlobalSpanningTree, parseInterfaceSwitching
+} from "./ciscoIosSwitchingParser";
 
 export interface CiscoIosParserOptions {
   /** Stable identity supplied by the caller, independent of the hostname. */
@@ -94,6 +98,7 @@ const pendingDhcpPools: {
     return { device: undefined, diagnostics };
   }
   const protocolParser = new CiscoIosProtocolParser(options.deviceType, options.deviceId.trim());
+  const spanningTree = createSpanningTreeState();
   let pendingExcludedAddresses: string[] = [];
   const finishDhcpPool = (line: number): void => {
       if (!currentDhcpPool) {
@@ -392,6 +397,16 @@ if (currentDhcpPool) {
       continue;
     }
 
+    // H4b: globale Spanning-Tree-Befehle beenden wie jeder globale Befehl den Interface-Abschnitt.
+    if (isGlobalSpanningTreeCommand(command)) {
+      protocolParser.resetContext();
+      currentInterface = undefined;
+      unsupportedSection = false;
+      parseGlobalSpanningTree(command, spanningTree, options.deviceType,
+        (severity, message) => report(line, severity, message));
+      continue;
+    }
+
     if (protocolParser.parse(command, /^\s/.test(rawLine),
       (severity, message) => report(line, severity, message))) {
       currentInterface = undefined;
@@ -400,7 +415,8 @@ if (currentDhcpPool) {
     }
 
     // Global unsupported sections and commands end the previous interface context.
-    const interfaceCommand = /^(?:description(?:\s|$)|(?:no\s+)?switchport(?:\s|$)|(?:no\s+)?shutdown(?:\s|$)|(?:no\s+)?ip\s+address(?:\s|$)|no\s+description$)/.test(command);
+    const interfaceCommand = isInterfaceSwitchingCommand(command) ||
+      /^(?:description(?:\s|$)|(?:no\s+)?switchport(?:\s|$)|(?:no\s+)?shutdown(?:\s|$)|(?:no\s+)?ip\s+address(?:\s|$)|no\s+description$)/.test(command);
     if (!/^\s/.test(rawLine) && !interfaceCommand) {
       currentInterface = undefined;
       unsupportedSection = true;
@@ -414,7 +430,10 @@ if (currentDhcpPool) {
       continue;
     }
 
-    if (/^(?:no\s+)?switchport(?:\s|$)/.test(command)) {
+    if (isInterfaceSwitchingCommand(command)) {
+      parseInterfaceSwitching(command, currentInterface, options.deviceType,
+        (severity, message) => report(line, severity, message));
+    } else if (/^(?:no\s+)?switchport(?:\s|$)/.test(command)) {
       parseSwitchport(command, currentInterface, options.deviceType,
         (severity, message) => report(line, severity, message));
     } else if (/^description\s+\S/.test(command)) {
@@ -527,6 +546,15 @@ if (currentDhcpPool) {
       device.addProtocol(dhcpProtocol);
   }
 
+  if (spanningTree.seen) {
+    const protocol = new SpanningTreeProtocol(`${options.deviceId.trim()}:spanning-tree`, spanningTree.mode);
+    Object.assign(protocol.priorities, spanningTree.priorities);
+    Object.assign(protocol.rootMacros, spanningTree.rootMacros);
+    protocol.portfastDefault = spanningTree.portfastDefault;
+    protocol.bpduGuardDefault = spanningTree.bpduGuardDefault;
+    device.addProtocol(protocol);
+  }
+
   return { device, diagnostics };
 }
 
@@ -536,7 +564,8 @@ function interfaceType(name: string): InterfaceType | undefined {
     [/^FastEthernet\d+(?:\/\d+)*(?:\.\d+)?$/, InterfaceType.FastEthernet],
     [/^Ethernet\d+(?:\/\d+)*(?:\.\d+)?$/, InterfaceType.Ethernet],
     [/^Loopback\d+$/, InterfaceType.Loopback],
-    [/^Vlan\d+$/, InterfaceType.Vlan]
+    [/^Vlan\d+$/, InterfaceType.Vlan],
+    [/^Port-channel\d+$/, InterfaceType.PortChannel]
   ];
   return types.find(([pattern]) => pattern.test(name))?.[1];
 }

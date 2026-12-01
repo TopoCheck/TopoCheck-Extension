@@ -326,7 +326,9 @@ export function parseSwitchport(command: string, networkInterface: NetworkInterf
   }
   const settings = networkInterface.switchport ?? {};
   let match = /^switchport\s+mode\s+(access|trunk)$/.exec(command);
-  if (match) {
+  if (/^(no\s+)?switchport\s+nonegotiate$/.test(command)) {
+    settings.nonegotiate = !command.startsWith("no");
+  } else if (match) {
     settings.mode = match[1] as "access" | "trunk";
   } else if ((match = /^switchport\s+(access\s+vlan|trunk\s+native\s+vlan)\s+(\d+)$/.exec(command))) {
     if (!integerInRange(match[2], 1, 4094)) {
@@ -360,14 +362,14 @@ export function parseSwitchport(command: string, networkInterface: NetworkInterf
       settings.allowedVlans = value === "all" ? undefined : vlans;
     }
   } else if (command !== "switchport") {
-    const known = /^switchport\s+(?:mode|access\s+vlan|trunk\s+(?:native\s+vlan|allowed\s+vlan))(?:\s|$)/.test(command);
+    const known = /^switchport\s+(?:mode|access\s+vlan|trunk\s+(?:native\s+vlan|allowed\s+vlan)|nonegotiate)(?:\s|$)/.test(command);
     report(known ? "error" : "warning", `Invalid or unsupported switchport command: ${command}`);
     return;
   }
   networkInterface.switchport = settings;
 }
 
-function parseVlanList(value: string): number[] | undefined {
+export function parseVlanList(value: string): number[] | undefined {
   if (value === "all") {
     return Array.from({ length: 4094 }, (_, index) => index + 1);
   }

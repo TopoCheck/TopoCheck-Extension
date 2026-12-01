@@ -7,6 +7,8 @@ import { compareRoutingConfiguration } from "./validation/routingConfigComparato
 import { compareBasicConfiguration } from "./validation/basicConfigComparator";
 import { compareDhcpConfiguration } from "./validation/dhcpConfigComparator";
 import { compareStaticRouteConfiguration } from "./validation/staticRouteComparator";
+import { checkUnmappedSwitchConfiguration, compareSwitchingConfiguration, looksLikeSwitchConfig } from "./validation/switchingConfigComparator";
+import { DeviceType } from "./models/deviceType";
 import { parseCiscoConfig } from "./parser";
 
 import { ModuleRegistry } from "./core/ModuleRegistry";
@@ -98,10 +100,18 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Wenn keine Zuordnung existiert, wird zumindest die Syntax geprüft.
     if (!matchingDevice) {
-      validateDocument(document);
+      // Ohne Zuordnung ist der Gerätetyp unbekannt: Switch-Dateien nicht als Router prüfen.
+      if (looksLikeSwitchConfig(document.getText())) {
+        diagnostics.set(document.uri, [
+          ...validateConfiguration(document, { deviceId: document.uri.toString(), deviceType: DeviceType.Switch }),
+          ...checkUnmappedSwitchConfiguration(document)
+        ]);
+      } else {
+        validateDocument(document);
+      }
 
       vscode.window.showWarningMessage(
-        "TopoCheck: Kein zugehöriges Topologie-Gerät gefunden. Nur die Syntax wurde geprüft."
+        "TopoCheck: Kein zugehöriges Topologie-Gerät gefunden. Nur Syntax (und bei Switches die Plausibilität) wurde geprüft."
       );
       return;
     }
@@ -137,7 +147,16 @@ export function activate(context: vscode.ExtensionContext): void {
             ...compareRoutingConfiguration(document, expectedDevice, parseResult.device),
             ...compareBasicConfiguration(document, expectedDevice, parseResult.device),
             ...compareDhcpConfiguration(document, expectedDevice, parseResult.device),
-            ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device)
+            ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device),
+            // H4b: VLAN-, STP/RSTP- und EtherChannel-Prüfung gegen die H3b-Planung.
+            ...(expectedDevice.type === DeviceType.Switch
+              ? await compareSwitchingConfiguration(
+                  document,
+                  await topologyModule.store.loadTopology(matchingDevice.topologyId),
+                  matchingDevice.deviceId,
+                  parseResult.device
+                )
+              : [])
         ]
         : [];
 
