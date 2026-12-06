@@ -34,14 +34,6 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(diagnostics);
 
-  function validateDocument(document: vscode.TextDocument): void {
-    if (document.languageId !== "topocheck") {
-      return;
-    }
-
-    diagnostics.set(document.uri, validateConfiguration(document));
-  }
-
   /**
    * Findet das Topologie-Gerät, zu dem die geöffnete Konfigurationsdatei gehört.
    */
@@ -82,12 +74,17 @@ export function activate(context: vscode.ExtensionContext): void {
    * Führt Syntaxprüfung und Soll-Ist-Vergleich aus.
    */
   async function validateCurrentConfiguration(
-    document: vscode.TextDocument
+    document: vscode.TextDocument,
+    showMessages = false
   ): Promise<void> {
+    const documentVersion = document.version;
+
     if (document.languageId !== "topocheck") {
-      vscode.window.showWarningMessage(
-        "TopoCheck: Bitte öffne eine TopoCheck-Konfigurationsdatei."
-      );
+      if (showMessages) {
+        vscode.window.showWarningMessage(
+          "TopoCheck: Bitte öffne eine TopoCheck-Konfigurationsdatei."
+        );
+      }
       return;
     }
 
@@ -95,11 +92,17 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Wenn keine Zuordnung existiert, wird zumindest die Syntax geprüft.
     if (!matchingDevice) {
-      validateDocument(document);
+      if (document.version !== documentVersion) {
+        return;
+      }
 
-      vscode.window.showWarningMessage(
-        "TopoCheck: Kein zugehöriges Topologie-Gerät gefunden. Nur die Syntax wurde geprüft."
-      );
+      diagnostics.set(document.uri, validateConfiguration(document));
+
+      if (showMessages) {
+        vscode.window.showWarningMessage(
+          "TopoCheck: Kein zugehöriges Topologie-Gerät gefunden. Nur die Syntax wurde geprüft."
+        );
+      }
       return;
     }
 
@@ -109,11 +112,17 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     if (!expectedDevice) {
-      validateDocument(document);
+      if (document.version !== documentVersion) {
+        return;
+      }
 
-      vscode.window.showWarningMessage(
-        "TopoCheck: Die Soll-Konfiguration des Geräts konnte nicht geladen werden."
-      );
+      diagnostics.set(document.uri, validateConfiguration(document));
+
+      if (showMessages) {
+        vscode.window.showWarningMessage(
+          "TopoCheck: Die Soll-Konfiguration des Geräts konnte nicht geladen werden."
+        );
+      }
       return;
     }
 
@@ -137,15 +146,21 @@ export function activate(context: vscode.ExtensionContext): void {
       )
       : [];
 
+    if (document.version !== documentVersion) {
+      return;
+    }
+
     // Syntax- und Vergleichsfehler gemeinsam anzeigen.
     diagnostics.set(document.uri, [
       ...syntaxDiagnostics,
       ...comparisonDiagnostics
     ]);
 
-    vscode.window.showInformationMessage(
-      `TopoCheck: Prüfung abgeschlossen. ${syntaxDiagnostics.length} Syntaxfehler und ${comparisonDiagnostics.length} Vergleichsfehler gefunden.`
-    );
+    if (showMessages) {
+      vscode.window.showInformationMessage(
+        `TopoCheck: Prüfung abgeschlossen. ${syntaxDiagnostics.length} Syntaxfehler und ${comparisonDiagnostics.length} Vergleichsfehler gefunden.`
+      );
+    }
   }
 
   const validateCommand = vscode.commands.registerCommand(
@@ -160,25 +175,65 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
 
-      await validateCurrentConfiguration(editor.document);
+      await validateCurrentConfiguration(editor.document, true);
     }
   );
 
+  const validationTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
+
+  // Beim Öffnen automatisch prüfen
   const openListener =
-    vscode.workspace.onDidOpenTextDocument(validateDocument);
+    vscode.workspace.onDidOpenTextDocument(document => {
+      void validateCurrentConfiguration(document);
+    });
 
+  // Bei Änderungen nach einer kurzen Pause automatisch prüfen
   const changeListener =
-    vscode.workspace.onDidChangeTextDocument(event =>
-      validateDocument(event.document)
-    );
+    vscode.workspace.onDidChangeTextDocument(event => {
+      const document = event.document;
 
+      if (document.languageId !== "topocheck") {
+        return;
+      }
+
+      const key = document.uri.toString();
+
+      const existingTimer = validationTimers.get(key);
+
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+
+      const timer = setTimeout(() => {
+        validationTimers.delete(key);
+        void validateCurrentConfiguration(document);
+      }, 300);
+
+      validationTimers.set(key, timer);
+    });
+
+  // Beim Schließen aufräumen
   const closeListener =
-    vscode.workspace.onDidCloseTextDocument(document =>
-      diagnostics.delete(document.uri)
-    );
+    vscode.workspace.onDidCloseTextDocument(document => {
+      const key = document.uri.toString();
+      const timer = validationTimers.get(key);
 
+      if (timer) {
+        clearTimeout(timer);
+        validationTimers.delete(key);
+      }
+
+      diagnostics.delete(document.uri);
+    });
+
+  // Bereits geöffnetes Dokument prüfen
   if (vscode.window.activeTextEditor) {
-    validateDocument(vscode.window.activeTextEditor.document);
+    void validateCurrentConfiguration(
+      vscode.window.activeTextEditor.document
+    );
   }
 
   context.subscriptions.push(
