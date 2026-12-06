@@ -23,6 +23,10 @@ export class BasicConfigGenerator {
             configuration.push(`ip domain-name ${device.domainName}`);
         }
 
+        if (device.username?.trim()) {
+            configuration.push(`username ${device.username.trim()}`);
+        }
+
         if (device.enableSecret) {
             configuration.push(`enable secret ${device.enableSecret}`);
         }

@@ -53,6 +53,9 @@ export interface DeviceConfiguration extends DeviceAccessConfiguration {
             pools: {
                 name: string;
                 interfaceName: string;
+                network: string;
+                subnetMask: string;
+                defaultRouter: string;
                 dnsServer?: string;
                 excludedAddresses?: string[];
             }[];
@@ -385,6 +388,9 @@ export function configurationOf(device: Device, connectedInterfaceIds: readonly 
                     pools: protocol.dhcp.map((pool) => ({
                         name: pool.name,
                         interfaceName: pool.interfaceName,
+                        network: pool.network,
+                        subnetMask: pool.subnetMask,
+                        defaultRouter: pool.defaultRouter,
                         dnsServer: pool.dnsServer,
                         excludedAddresses: pool.excludedAddresses
                             ? [...pool.excludedAddresses]

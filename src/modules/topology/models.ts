@@ -92,10 +92,13 @@ export interface TopologyOspfConfiguration {
 }
 
 export interface TopologyDhcpConfiguration {
-  name: string;
-  interfaceName: string;
-  dnsServer?: string;
-  excludedAddresses?: string[];
+    name: string;
+    interfaceName: string;
+    network: string;
+    subnetMask: string;
+    defaultRouter: string;
+    dnsServer?: string;
+    excludedAddresses?: string[];
 }
 
 export interface TopologyStaticRouteConfiguration {

@@ -75,7 +75,7 @@ function templateFiles(topology: Topology) {
         .map((device) => ({
             device,
             name: fileName(device),
-            content: `! ${device.hostname} – eigene Konfiguration:\n`
+            content: `! ${device.hostname} - eigene Konfiguration\n`
         }));
 }
 

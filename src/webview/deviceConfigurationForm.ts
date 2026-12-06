@@ -708,6 +708,9 @@ export class DeviceConfigurationForm {
             const dhcpPoolControls: {
                 name: HTMLInputElement;
                 interfaceName: HTMLSelectElement;
+                network: HTMLInputElement;
+                subnetMask: HTMLInputElement;
+                defaultRouter: HTMLInputElement;
                 dnsServer: HTMLInputElement;
                 excludedAddresses: HTMLInputElement;
             }[] = [];
@@ -750,6 +753,9 @@ export class DeviceConfigurationForm {
                 const addPool = (pool?: {
                     name: string;
                     interfaceName: string;
+                    network: string;
+                    subnetMask: string;
+                    defaultRouter: string;
                     dnsServer?: string;
                     excludedAddresses?: string[];
                 }) => {
@@ -763,6 +769,15 @@ export class DeviceConfigurationForm {
                     name.placeholder = "z. B. LAN_POOL";
 
                     const interfaceName = document.createElement("select");
+
+                    const network = input("text", pool?.network ?? "", 15);
+                    network.placeholder = "z. B. 192.168.1.0";
+
+                    const subnetMask = input("text", pool?.subnetMask ?? "", 15);
+                    subnetMask.placeholder = "z. B. 255.255.255.0";
+
+                    const defaultRouter = input("text", pool?.defaultRouter ?? "", 15);
+                    defaultRouter.placeholder = "z. B. 192.168.1.1";
 
                     const placeholder = document.createElement("option");
                     placeholder.value = "";
@@ -806,6 +821,9 @@ export class DeviceConfigurationForm {
                         poolHeading,
                         field("Pool-Name", name),
                         field("Router-Interface", interfaceName),
+                        field("Netzwerkadresse", network),
+                        field("Subnetzmaske", subnetMask),
+                        field("Standardgateway", defaultRouter),
                         field("DNS-Server (optional)", dnsServer),
                         field("Ausgeschlossene IP-Adressen (kommagetrennt)", excludedAddresses),
                         remove
@@ -816,6 +834,9 @@ export class DeviceConfigurationForm {
                     dhcpPoolControls.push({
                         name,
                         interfaceName,
+                        network,
+                        subnetMask,
+                        defaultRouter,
                         dnsServer,
                         excludedAddresses
                     });
@@ -1375,15 +1396,18 @@ export class DeviceConfigurationForm {
                     ...(type === ProtocolType.Dhcp
                         ? {
                             dhcp: {
-                                pools: dhcpPoolControls.map((pool) => ({
-                                    name: pool.name.value.trim(),
-                                    interfaceName: pool.interfaceName.value,
-                                    dnsServer: pool.dnsServer.value.trim() || undefined,
-                                    excludedAddresses: pool.excludedAddresses.value
-                                        .split(",")
-                                        .map((address) => address.trim())
-                                        .filter(Boolean)
-                                }))
+                            pools: dhcpPoolControls.map((pool) => ({
+                                name: pool.name.value.trim(),
+                                interfaceName: pool.interfaceName.value,
+                                network: pool.network.value.trim(),
+                                subnetMask: pool.subnetMask.value.trim(),
+                                defaultRouter: pool.defaultRouter.value.trim(),
+                                dnsServer: pool.dnsServer.value.trim() || undefined,
+                                excludedAddresses: pool.excludedAddresses.value
+                                    .split(",")
+                                    .map((address) => address.trim())
+                                    .filter(Boolean)
+                            }))
                             }
                         }
                         : {}),
