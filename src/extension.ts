@@ -6,6 +6,7 @@ import { validateConfiguration } from "./validation/configValidator";
 import { compareRoutingConfiguration } from "./validation/routingConfigComparator";
 import { compareAclConfiguration } from "./validation/aclConfigComparator";
 import { compareNatConfiguration } from "./validation/natConfigComparator";
+import { comparePatConfiguration } from "./validation/patConfigComparator";
 import { compareBasicConfiguration } from "./validation/basicConfigComparator";
 import { compareDhcpConfiguration } from "./validation/dhcpConfigComparator";
 import { compareStaticRouteConfiguration } from "./validation/staticRouteComparator";
@@ -160,6 +161,7 @@ export function activate(context: vscode.ExtensionContext): void {
             ...compareRoutingConfiguration(document, expectedDevice, parseResult.device),
             ...compareAclConfiguration(document, expectedDevice, parseResult.device, parseResult.aclSources),
             ...compareNatConfiguration(document, expectedDevice, parseResult.device, parseResult.natSource),
+            ...comparePatConfiguration(document, expectedDevice, parseResult.device, parseResult.natSource),
             ...compareBasicConfiguration(document, expectedDevice, parseResult.device),
             ...compareDhcpConfiguration(document, expectedDevice, parseResult.device),
             ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device),

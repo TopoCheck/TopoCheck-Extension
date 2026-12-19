@@ -76,13 +76,17 @@ function compareRoles(expected: NetworkDevice, actual: NetworkDevice, roles: Nat
   anchor: number, report: Report): void {
   const nat = staticNat(expected);
   const pat = expected.protocols.find(p => p instanceof PatProtocol);
-  const shared = pat instanceof PatProtocol && pat.enabled ? pat.configuration : undefined;
+  const activePat = pat instanceof PatProtocol && pat.enabled ? pat.configuration : undefined;
   const wanted = new Map<string, string>();
   const seen = new Map<string, string>();
-  for (const role of ["inside", "outside"] as const) {
-    const key = role === "inside" ? "insideInterfaceId" : "outsideInterfaceId";
-    if (nat) {
-      const iface = expected.findInterface(nat[key]);
+  // Both protocols generate the same interface commands. Check each interface once.
+  for (const config of [nat, activePat]) {
+    if (!config) {
+      continue;
+    }
+    for (const role of ["inside", "outside"] as const) {
+      const key = role === "inside" ? "insideInterfaceId" : "outsideInterfaceId";
+      const iface = expected.findInterface(config[key]);
       if (iface) {
         wanted.set(iface.name, role);
       }
@@ -100,11 +104,7 @@ function compareRoles(expected: NetworkDevice, actual: NetworkDevice, roles: Nat
     if (required && required !== role) {
       report(line, `Falsche NAT-Rolle auf ${name}: ${role}. Erwartet: ip nat ${required}.`);
     } else if (!required) {
-      // PAT can use a separate interface with the same role.
-      const patId = role === "inside" ? shared?.insideInterfaceId : shared?.outsideInterfaceId;
-      if ((!patId || expected.findInterface(patId)?.name !== name) && (nat || !shared)) {
-        report(line, `Unerwartete NAT-Rolle auf ${name}: ip nat ${role}.`);
-      }
+      report(line, `Unerwartete NAT-Rolle auf ${name}: ip nat ${role}.`);
     }
   }
   for (const [name, role] of wanted) {
@@ -132,7 +132,7 @@ export function compareNatConfiguration(
     }
   }
   const lines = source?.mappingLines ?? [];
-  const anchor = lines[0] ?? roles[0]?.line ?? 0;
+  const anchor = lines[0] ?? source?.patRules[0]?.line ?? roles[0]?.line ?? 0;
   const report: Report = (index, message, address) => {
     const line = document.lineAt(index);
     const token = address && [...line.text.matchAll(/\S+/g)][address === "local" ? 5 : 6];

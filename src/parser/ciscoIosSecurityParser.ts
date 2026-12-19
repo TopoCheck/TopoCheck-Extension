@@ -79,6 +79,7 @@ export interface NatSource {
   roles: { interfaceId: string; role: "inside" | "outside"; line: number }[];
   mappingLines: number[];
   patRules: { aclName: string; outsideName: string; line: number }[];
+  hasInvalidPat?: boolean;
 }
 
 /** Security commands supported by the H3.d generator. */
@@ -142,6 +143,7 @@ export class CiscoIosSecurityParser {
       report(5, "PAT: Nach list fehlt der ACL-Name.");
     } else if (keyword?.toLowerCase() === "pool") {
       report(6, "Dynamisches NAT mit Adresspool wird nicht unterstützt.", "warning");
+      return;
     } else if (keyword?.toLowerCase() !== "interface") {
       report(6, "PAT: Nach dem ACL-Namen wird interface erwartet.");
     } else if (!outsideName) {
@@ -152,7 +154,10 @@ export class CiscoIosSecurityParser {
       report(9, "PAT: Unerwartete Angabe nach overload.");
     } else {
       this.natSource.patRules.push({ aclName, outsideName, line: index });
+      return;
     }
+    // The parser already explains this command. Avoid a second "missing PAT" error.
+    this.natSource.hasInvalidPat = true;
   }
 
   private roleId(role: "inside" | "outside"): string {
