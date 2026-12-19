@@ -1,6 +1,7 @@
 import { DeviceType, InterfaceType, NetworkDevice, NetworkInterface } from "../models";
 import { CiscoIosProtocolParser, isIpv4Mask, parseSwitchport } from "./ciscoIosProtocolParser";
 import { expandCiscoCommand } from "./ciscoIosAbbreviations";
+import { CiscoIosSecurityParser } from "./ciscoIosSecurityParser";
 import { isValidIpv4Address } from "../models/ipv4";
 import {
     DhcpProtocol, SpanningTreeProtocol
@@ -99,6 +100,7 @@ const pendingDhcpPools: {
   }
   const protocolParser = new CiscoIosProtocolParser(options.deviceType, options.deviceId.trim());
   const spanningTree = createSpanningTreeState();
+  const security = new CiscoIosSecurityParser();
   let pendingExcludedAddresses: string[] = [];
   const finishDhcpPool = (line: number): void => {
       if (!currentDhcpPool) {
@@ -135,6 +137,7 @@ const pendingDhcpPools: {
     let command = rawLine.trim();
     // Globale Grundkonfiguration direkt erkennen
     if (command === "no ip domain-lookup") {
+        security.resetContext();
         noDomainLookup = true;
         currentInterface = undefined;
         currentLineContext = undefined;
@@ -159,6 +162,7 @@ const pendingDhcpPools: {
       continue;
     }
     if (command.startsWith("!")) {
+      security.resetContext();
       protocolParser.resetContext();
       currentInterface = undefined;
       unsupportedSection = false;
@@ -170,6 +174,7 @@ const pendingDhcpPools: {
       report(line, "error", expanded.error);
       // An ambiguous global header must not leave the preceding section active.
       if (!/^\s/.test(rawLine)) {
+        security.resetContext();
         currentInterface = undefined;
         protocolParser.resetContext();
         unsupportedSection = true;
@@ -177,6 +182,26 @@ const pendingDhcpPools: {
       continue;
     }
     command = expanded.command;
+    if (security.parseEntry(command)) {
+      continue;
+    }
+    if (!/^\s/.test(rawLine) || /^(?:exit|end|interface|router|ip|hostname|line|banner|configure|vlan)\b/i.test(command)) {
+      security.resetContext();
+    }
+    const aclHeader = /^ip access-list extended (\S+)$/i.exec(command);
+    if (aclHeader && options.deviceType === DeviceType.Router) {
+      finishDhcpPool(line);
+      currentInterface = undefined;
+      currentLineContext = undefined;
+      protocolParser.resetContext();
+      unsupportedSection = false;
+      security.startAcl(aclHeader[1]);
+      continue;
+    }
+    if (currentInterface && options.deviceType === DeviceType.Router &&
+        security.parseBinding(command, currentInterface.id)) {
+      continue;
+    }
     if (command === "end") {
       break;
     }
@@ -542,6 +567,10 @@ if (currentDhcpPool) {
       device.addProtocol(protocol);
   }
 
+  const acl = security.buildProtocol(options.deviceId.trim());
+  if (acl) {
+    device.addProtocol(acl);
+  }
   if (dhcpProtocol.pools.length > 0) {
       device.addProtocol(dhcpProtocol);
   }
