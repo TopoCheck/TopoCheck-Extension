@@ -65,7 +65,6 @@ export function parseCiscoConfig(
   } | undefined;
 
 
-const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
 // DHCP-Pools werden zunächst gesammelt und später mit den Interfaces abgeglichen.
 const pendingDhcpPools: {
     line: number;
@@ -102,6 +101,7 @@ const pendingDhcpPools: {
     report(1, "error", "Die Konfiguration ist leer.");
     return { device: undefined, diagnostics };
   }
+  const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
   const protocolParser = new CiscoIosProtocolParser(options.deviceType, options.deviceId.trim());
   const spanningTree = createSpanningTreeState();
   const security = new CiscoIosSecurityParser();
@@ -550,10 +550,6 @@ if (currentDhcpPool) {
               excludedAddresses: pool.excludedAddresses
           });
       }
-  }
-
-  if (banner) {
-    report(banner.line, "error", `Banner ist nicht abgeschlossen; Trennzeichen ${banner.delimiter} fehlt.`);
   }
 
   if (banner) {

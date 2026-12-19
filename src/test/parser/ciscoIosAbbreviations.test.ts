@@ -80,6 +80,7 @@ suite("Cisco IOS abbreviations", () => {
       { deviceId: "r1", deviceType: DeviceType.Router });
     assert.strictEqual(result.device?.hostname, "R1");
     assert.strictEqual(result.device?.interfaces[0].name, "Loopback0");
-    assert.strictEqual(result.diagnostics.length, 1);
+    assert.deepStrictEqual(result.diagnostics, []);
+    assert.strictEqual(result.device?.banner, "h Hidden\nen");
   });
 });
