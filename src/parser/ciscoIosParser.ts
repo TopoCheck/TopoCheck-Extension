@@ -1,7 +1,7 @@
 import { DeviceType, InterfaceType, NetworkDevice, NetworkInterface } from "../models";
 import { CiscoIosProtocolParser, isIpv4Mask, parseSwitchport } from "./ciscoIosProtocolParser";
 import { expandCiscoCommand } from "./ciscoIosAbbreviations";
-import { AclSource, CiscoIosSecurityParser } from "./ciscoIosSecurityParser";
+import { AclSource, CiscoIosSecurityParser, NatSource } from "./ciscoIosSecurityParser";
 import { isValidIpv4Address } from "../models/ipv4";
 import {
     DhcpProtocol, SpanningTreeProtocol
@@ -33,6 +33,7 @@ export interface CiscoIosParseResult {
   device: NetworkDevice | undefined;
   diagnostics: ParserDiagnostic[];
   aclSources?: ReadonlyMap<string, AclSource>;
+  natSource?: NatSource;
 }
 
 /** Parse the supported IOS subset without depending on the VS Code runtime. */
@@ -185,17 +186,25 @@ const pendingDhcpPools: {
       continue;
     }
     command = expanded.command;
-    const reportAcl = (tokenIndex: number, message: string, severity: ParserDiagnostic["severity"] = "error") => {
+    const reportSecurity = (tokenIndex: number, message: string, severity: ParserDiagnostic["severity"] = "error") => {
       const tokens = [...rawLine.matchAll(/\S+/g)];
       // Missing arguments have no range. Highlight the last available token.
       const token = tokens[Math.min(tokenIndex, tokens.length - 1)];
       diagnostics.push({ line, severity, message, command: rawLine.trim(),
         span: { start: token.index, end: token.index + token[0].length } });
     };
-    if (security.parseEntry(command, reportAcl, index)) {
+    if (security.parseEntry(command, reportSecurity, index)) {
       continue;
     }
-    if (options.deviceType === DeviceType.Router && security.parseHeader(command, reportAcl, index)) {
+    const isNat = options.deviceType === DeviceType.Router && /^ip nat(?: |$)/i.test(command);
+    const globalNat = isNat && /^ip nat inside source(?: |$)/i.test(command);
+    if (isNat) {
+      security.parseNat(command, currentInterface?.id, reportSecurity, index);
+      if (!globalNat) {
+        continue;
+      }
+    }
+    if (globalNat || (options.deviceType === DeviceType.Router && security.parseHeader(command, reportSecurity, index))) {
       finishDhcpPool(line);
       currentInterface = undefined;
       currentLineContext = undefined;
@@ -204,7 +213,7 @@ const pendingDhcpPools: {
       continue;
     }
     if (options.deviceType === DeviceType.Router &&
-        security.parseBinding(command, currentInterface?.id, reportAcl, index)) {
+        security.parseBinding(command, currentInterface?.id, reportSecurity, index)) {
       continue;
     }
     if (command === "end") {
@@ -576,6 +585,10 @@ if (currentDhcpPool) {
   if (acl) {
     device.addProtocol(acl);
   }
+  const nat = security.buildNatProtocol(options.deviceId.trim());
+  if (nat) {
+    device.addProtocol(nat);
+  }
   if (dhcpProtocol.pools.length > 0) {
       device.addProtocol(dhcpProtocol);
   }
@@ -589,7 +602,7 @@ if (currentDhcpPool) {
     device.addProtocol(protocol);
   }
 
-  return { device, diagnostics, aclSources: security.sources };
+  return { device, diagnostics, aclSources: security.sources, natSource: security.natSource };
 }
 
 function interfaceType(name: string): InterfaceType | undefined {

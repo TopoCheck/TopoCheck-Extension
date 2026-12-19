@@ -1,12 +1,54 @@
 import * as assert from "assert";
 import { DeviceType } from "../../models";
-import { AclProtocol } from "../../models/ciscoProtocols";
+import { AclProtocol, NatProtocol } from "../../models/ciscoProtocols";
 import { parseCiscoConfig } from "../../parser";
 
 function parse(...commands: string[]) {
   return parseCiscoConfig(["hostname R1", ...commands].join("\n"),
     { deviceId: "r1", deviceType: DeviceType.Router });
 }
+
+suite("Cisco IOS static NAT parser", () => {
+  test("reads interface roles before multiple mappings and exits interface mode", () => {
+    const result = parse("interface Gi0/0", " IP NAT INSIDE", " no shutdown",
+      "interface Gi0/1", " ip nat outside",
+      "ip nat inside source static 10.0.0.1 203.0.113.1",
+      "ip nat inside source static 10.0.0.2 203.0.113.2", "ip nat inside");
+    assert.deepStrictEqual(result.diagnostics.map(d => d.line), [9]);
+    assert.match(result.diagnostics[0].message, /Interface/);
+    const nat = result.device?.protocols.find(p => p instanceof NatProtocol);
+    assert.ok(nat instanceof NatProtocol && nat.enabled);
+    assert.deepStrictEqual(nat.configuration, {
+      insideInterfaceId: "r1:GigabitEthernet0/0", outsideInterfaceId: "r1:GigabitEthernet0/1",
+      mappings: [
+        { localAddress: "10.0.0.1", globalAddress: "203.0.113.1" },
+        { localAddress: "10.0.0.2", globalAddress: "203.0.113.2" }
+      ]
+    });
+    assert.deepStrictEqual(result.natSource?.mappingLines, [6, 7]);
+  });
+
+  test("rejects malformed entries and recovers at the next valid mapping", () => {
+    const prefix = "ip nat inside source static";
+    const result = parse("interface Gi0/0", "ip nat insde", "ip nat outside extra",
+      "ip nat inside source", prefix, prefix + " 10.0.0.999 203.0.113.1",
+      prefix + " 10.0.0.1", prefix + " 10.0.0.1 bad",
+      prefix + " 10.0.0.1 203.0.113.1 extra", prefix + " 10.0.0.2 203.0.113.2");
+    assert.deepStrictEqual(result.diagnostics.map(d => d.line), [3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.ok(result.diagnostics.every(d => d.severity === "error" && d.span));
+    const nat = result.device?.protocols.find(p => p instanceof NatProtocol);
+    assert.ok(nat instanceof NatProtocol);
+    assert.deepStrictEqual(nat.configuration.mappings, [{ localAddress: "10.0.0.2", globalAddress: "203.0.113.2" }]);
+  });
+
+  test("keeps roles without interpreting PAT as static NAT", () => {
+    const result = parse("interface Gi0/0", "ip nat inside", "interface Gi0/1", "ip nat outside",
+      "ip nat inside source list LAN interface Gi0/1 overload");
+    assert.strictEqual(result.natSource?.roles.length, 2);
+    assert.ok(!result.device?.protocols.some(p => p instanceof NatProtocol));
+    assert.ok(!result.diagnostics.some(d => d.severity === "error"));
+  });
+});
 
 suite("Cisco IOS IPv4 ACL parser", () => {
   test("locates invalid ACL tokens and keeps valid rules after errors", () => {

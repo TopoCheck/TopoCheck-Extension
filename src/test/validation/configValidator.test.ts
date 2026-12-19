@@ -5,6 +5,18 @@ import { parseCiscoConfig } from "../../parser";
 import { validateConfiguration } from "../../validation/configValidator";
 
 suite("Parser editor diagnostics", () => {
+  test("highlights incorrect NAT roles and addresses in the original line", async () => {
+    const document = await vscode.workspace.openTextDocument({
+      language: "topocheck",
+      content: ["hostname R1", "interface Gi0/0", " ip nat insde", "exit",
+        "ip nat inside source static  10.0.0.300 203.0.113.1",
+        "ip nat inside source static 10.0.0.1\t203.0.113.999"].join("\n")
+    });
+    const errors = validateConfiguration(document);
+    assert.deepStrictEqual(errors.map(d => document.getText(d.range)), ["insde", "10.0.0.300", "203.0.113.999"]);
+    assert.ok(errors.every(d => d.severity === vscode.DiagnosticSeverity.Error));
+  });
+
   test("highlights only the malformed ACL wildcard in the original document", async () => {
     const document = await vscode.workspace.openTextDocument({
       language: "topocheck",
