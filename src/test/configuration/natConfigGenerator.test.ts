@@ -39,7 +39,8 @@ suite("NAT and PAT configuration generation", () => {
     });
 
     async function readConfig(): Promise<string> {
-        const file = vscode.Uri.joinPath(storage, "NAT test", "Generated Configs", `${router.hostname}.cfg`);
+        const directory = await store.getTopologyConfigDirectory(topologyId, "generate");
+        const file = vscode.Uri.joinPath(directory, `${router.hostname}.cfg`);
         return Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
     }
 
