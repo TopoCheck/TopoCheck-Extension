@@ -8,6 +8,9 @@ import { ProtocolType } from "../../models/protocolType";
 import { DeviceType, NatProtocol, PatProtocol } from "../../models";
 import { parseCiscoConfig } from "../../parser";
 import { compareNatConfiguration } from "../../validation/natConfigComparator";
+import { comparePatConfiguration } from "../../validation/patConfigComparator";
+import { compareAclConfiguration } from "../../validation/aclConfigComparator";
+import { validateConfiguration } from "../../validation/configValidator";
 import { ConfigModule } from "../../modules/config/ConfigModule";
 import type { Device } from "../../modules/topology/models";
 import { TopologyStore } from "../../modules/topology/TopologyStore";
@@ -221,6 +224,99 @@ suite("NAT and PAT configuration generation", () => {
         ];
         return { draft, pat };
     }
+
+    suite("H3.d to H4.d PAT validation", () => {
+        async function generate(withNat = false) {
+            const { draft, pat } = patDraft();
+            if (withNat) {
+                draft.protocols.push({ type: ProtocolType.Nat, enabled: true, nat });
+            }
+            await store.configureDevice(topologyId, router.id, draft);
+            assert.strictEqual(await new ConfigModule(store).generateForTopology(topologyId), 1);
+            const text = await readConfig();
+            const outside = router.interfaces[1].name;
+            const rule = `ip nat inside source list ${pat.aclName} interface ${outside} overload`;
+            assert.ok(text.includes(rule));
+            return { text, rule, outside };
+        }
+
+        async function validate(content: string) {
+            const expected = await store.loadNetworkDevice(topologyId, router.id);
+            const document = await vscode.workspace.openTextDocument({ language: "topocheck", content });
+            const options = { deviceId: expected.id, deviceType: expected.type };
+            const parsed = parseCiscoConfig(document.getText(), options);
+            assert.ok(parsed.device);
+            return [
+                ...validateConfiguration(document, options),
+                ...compareAclConfiguration(document, expected, parsed.device, parsed.aclSources),
+                ...compareNatConfiguration(document, expected, parsed.device, parsed.natSource),
+                ...comparePatConfiguration(document, expected, parsed.device, parsed.natSource)
+            ].map(error => {
+                assert.strictEqual(error.severity, vscode.DiagnosticSeverity.Error);
+                return { source: error.source, message: error.message, marked: document.getText(error.range).trim() };
+            });
+        }
+
+        test("accepts generated PAT with its ACL and both interface roles", async () => {
+            const { text } = await generate();
+            assert.deepStrictEqual(await validate(text), []);
+        });
+
+        test("reports missing overload once and clears the error after correction", async () => {
+            const { text, outside } = await generate();
+            const errors = await validate(text.replace(" overload", ""));
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].source, "TopoCheck Parser");
+            assert.match(errors[0].message, /overload/);
+            assert.strictEqual(errors[0].marked, outside);
+            assert.deepStrictEqual(await validate(text), []);
+        });
+
+        test("identifies the missing ACL definition and its dangling PAT reference", async () => {
+            const { text } = await generate();
+            const errors = await validate(text.replace(/ip access-list extended PAT_SOURCES\n[^]*?\n exit/, ""));
+            assert.deepStrictEqual(errors.map(e => e.source).sort(), ["TopoCheck ACL", "TopoCheck PAT"]);
+            const reference = errors.find(e => e.source === "TopoCheck PAT");
+            assert.ok(reference);
+            assert.strictEqual(reference.marked, "PAT_SOURCES");
+            assert.match(reference.message, /nicht definiert/);
+        });
+
+        test("marks a wrong ACL name and suggests the saved name", async () => {
+            const { text } = await generate();
+            const errors = await validate(text.replace("list PAT_SOURCES", "list OTHER"));
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].marked, "OTHER");
+            assert.match(errors[0].message, /Erwartet.*PAT_SOURCES/);
+        });
+
+        test("marks the incorrect interface in the PAT command only", async () => {
+            const { text, rule, outside } = await generate();
+            const inside = router.interfaces[0].name;
+            const errors = await validate(text.replace(rule, rule.replace(outside, inside)));
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].marked, inside);
+            assert.ok(errors[0].message.includes(outside));
+        });
+
+        test("suggests the entire missing PAT rule", async () => {
+            const { text, rule } = await generate();
+            const errors = await validate(text.replace(rule, ""));
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].source, "TopoCheck PAT");
+            assert.ok(errors[0].message.includes(rule));
+        });
+
+        test("validates static NAT and PAT together and reports a shared role once", async () => {
+            const { text, outside } = await generate(true);
+            assert.ok(text.includes("ip nat inside source static"));
+            assert.deepStrictEqual(await validate(text), []);
+            const errors = await validate(text.replace("ip nat outside", ""));
+            assert.strictEqual(errors.length, 1);
+            assert.ok(errors[0].message.includes(outside));
+            assert.match(errors[0].message, /fehlt.*ip nat outside/);
+        });
+    });
 
     test("persists PAT and generates overload without static NAT or routing", async () => {
         const { draft } = patDraft();
