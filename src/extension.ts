@@ -4,6 +4,7 @@ import * as path from "path";
 
 import { validateConfiguration } from "./validation/configValidator";
 import { compareRoutingConfiguration } from "./validation/routingConfigComparator";
+import { compareAclConfiguration } from "./validation/aclConfigComparator";
 import { compareBasicConfiguration } from "./validation/basicConfigComparator";
 import { compareDhcpConfiguration } from "./validation/dhcpConfigComparator";
 import { compareStaticRouteConfiguration } from "./validation/staticRouteComparator";
@@ -156,6 +157,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const comparisonDiagnostics = parseResult.device
         ? [
             ...compareRoutingConfiguration(document, expectedDevice, parseResult.device),
+            ...compareAclConfiguration(document, expectedDevice, parseResult.device, parseResult.aclSources),
             ...compareBasicConfiguration(document, expectedDevice, parseResult.device),
             ...compareDhcpConfiguration(document, expectedDevice, parseResult.device),
             ...compareStaticRouteConfiguration(document, expectedDevice, parseResult.device),

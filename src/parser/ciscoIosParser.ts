@@ -1,7 +1,7 @@
 import { DeviceType, InterfaceType, NetworkDevice, NetworkInterface } from "../models";
 import { CiscoIosProtocolParser, isIpv4Mask, parseSwitchport } from "./ciscoIosProtocolParser";
 import { expandCiscoCommand } from "./ciscoIosAbbreviations";
-import { CiscoIosSecurityParser } from "./ciscoIosSecurityParser";
+import { AclSource, CiscoIosSecurityParser } from "./ciscoIosSecurityParser";
 import { isValidIpv4Address } from "../models/ipv4";
 import {
     DhcpProtocol, SpanningTreeProtocol
@@ -32,6 +32,7 @@ export interface CiscoIosParseResult {
   /** Undefined when no valid hostname was found. Other errors may leave partial data. */
   device: NetworkDevice | undefined;
   diagnostics: ParserDiagnostic[];
+  aclSources?: ReadonlyMap<string, AclSource>;
 }
 
 /** Parse the supported IOS subset without depending on the VS Code runtime. */
@@ -191,10 +192,10 @@ const pendingDhcpPools: {
       diagnostics.push({ line, severity, message, command: rawLine.trim(),
         span: { start: token.index, end: token.index + token[0].length } });
     };
-    if (security.parseEntry(command, reportAcl)) {
+    if (security.parseEntry(command, reportAcl, index)) {
       continue;
     }
-    if (options.deviceType === DeviceType.Router && security.parseHeader(command, reportAcl)) {
+    if (options.deviceType === DeviceType.Router && security.parseHeader(command, reportAcl, index)) {
       finishDhcpPool(line);
       currentInterface = undefined;
       currentLineContext = undefined;
@@ -203,7 +204,7 @@ const pendingDhcpPools: {
       continue;
     }
     if (options.deviceType === DeviceType.Router &&
-        security.parseBinding(command, currentInterface?.id, reportAcl)) {
+        security.parseBinding(command, currentInterface?.id, reportAcl, index)) {
       continue;
     }
     if (command === "end") {
@@ -588,7 +589,7 @@ if (currentDhcpPool) {
     device.addProtocol(protocol);
   }
 
-  return { device, diagnostics };
+  return { device, diagnostics, aclSources: security.sources };
 }
 
 function interfaceType(name: string): InterfaceType | undefined {

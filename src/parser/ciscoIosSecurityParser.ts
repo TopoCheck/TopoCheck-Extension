@@ -3,6 +3,13 @@ import { isValidIpv4Address } from "../models/ipv4";
 
 type Report = (token: number, message: string, severity?: "error" | "warning") => void;
 
+/** Zero-based source lines for valid entries, including forward references. */
+export interface AclSource {
+  header?: number;
+  rules: number[];
+  bindings: (NonNullable<Ipv4AclConfiguration["binding"]> & { line: number })[];
+}
+
 function parseRule(tokens: string[], report: Report): Ipv4AclRule | undefined {
   const action = tokens[0].toLowerCase();
   if (action !== "permit" && action !== "deny") {
@@ -69,14 +76,23 @@ function parseRule(tokens: string[], report: Report): Ipv4AclRule | undefined {
 /** Named extended IPv4 ACLs supported by the H3.d generator. */
 export class CiscoIosSecurityParser {
   private readonly lists = new Map<string, Ipv4AclConfiguration>();
-  private readonly bindings = new Map<string, NonNullable<Ipv4AclConfiguration["binding"]>>();
+  public readonly sources = new Map<string, AclSource>();
   private current?: Ipv4AclConfiguration;
+
+  private source(name: string): AclSource {
+    let source = this.sources.get(name);
+    if (!source) {
+      source = { rules: [], bindings: [] };
+      this.sources.set(name, source);
+    }
+    return source;
+  }
 
   public resetContext(): void {
     this.current = undefined;
   }
 
-  public parseHeader(command: string, report: Report): boolean {
+  public parseHeader(command: string, report: Report, index: number): boolean {
     if (!/^ip access-list extended(?: |$)/i.test(command)) {
       return false;
     }
@@ -89,11 +105,12 @@ export class CiscoIosSecurityParser {
     } else {
       this.current = this.lists.get(name) ?? { name, rules: [] };
       this.lists.set(name, this.current);
+      this.source(name).header ??= index;
     }
     return true;
   }
 
-  public parseEntry(command: string, report: Report): boolean {
+  public parseEntry(command: string, report: Report, index: number): boolean {
     if (!this.current) {
       return false;
     }
@@ -108,11 +125,12 @@ export class CiscoIosSecurityParser {
     const rule = parseRule(command.split(" "), report);
     if (rule) {
       this.current.rules.push(rule);
+      this.source(this.current.name).rules.push(index);
     }
     return true;
   }
 
-  public parseBinding(command: string, interfaceId: string | undefined, report: Report): boolean {
+  public parseBinding(command: string, interfaceId: string | undefined, report: Report, index: number): boolean {
     if (!/^ip access-group(?: |$)/i.test(command)) {
       return false;
     }
@@ -127,17 +145,18 @@ export class CiscoIosSecurityParser {
     } else if (extra) {
       report(4, "Unerwartete Angabe nach der ACL-Richtung.");
     } else {
-      this.bindings.set(name, { interfaceId, direction });
+      this.source(name).bindings.push({ interfaceId, direction, line: index });
     }
     return true;
   }
 
   public buildProtocol(deviceId: string): AclProtocol | undefined {
     // Interface blocks can precede their ACL definitions.
-    for (const [name, binding] of this.bindings) {
+    for (const [name, source] of this.sources) {
+      const binding = source.bindings.at(-1);
       const acl = this.lists.get(name);
-      if (acl) {
-        acl.binding = binding;
+      if (acl && binding) {
+        acl.binding = { interfaceId: binding.interfaceId, direction: binding.direction };
       }
     }
     return this.lists.size ? new AclProtocol(`${deviceId}:acl`, true, [...this.lists.values()]) : undefined;
