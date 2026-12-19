@@ -35,7 +35,10 @@ suite("H2c device configuration", () => {
     test("IPv4 and protocol drafts become H1c objects without changing the source", () => {
         const draft = configurationOf(device);
         draft.interfaces[0] = { id: "gi0", enabled: false, ipAddress: "10.0.0.1", subnetMask: "255.255.255.252" };
-        draft.protocols = [{ type: ProtocolType.Ospf, enabled: true }];
+        draft.protocols = [{ type: ProtocolType.Ospf, enabled: true, ospf: { processes: [{
+            processId: 1, passiveInterfaceDefault: false, passiveInterfaces: {},
+            networks: [{ address: "10.0.0.0", wildcardMask: "0.0.0.3", area: "0" }]
+        }] } }];
         const model = buildConfiguredDevice(device, draft, []);
         assert.strictEqual(model.interfaces[0].ipAddress, "10.0.0.1");
         assert.strictEqual(model.interfaces[0].enabled, false);
@@ -97,9 +100,11 @@ suite("H2c device configuration", () => {
             const legacy = await store.loadNetworkDevice("h2c-example", "pc-legacy");
             assert.strictEqual(legacy.interfaces[0].enabled, true);
             assert.deepStrictEqual(legacy.protocols, []);
-            // Mapping alone must not rewrite the stored JSON.
-            assert.deepStrictEqual(await vscode.workspace.fs.readFile(file), exampleBytes);
+            // The first read migrates legacy flat files. Subsequent reads must be read-only.
+            const migrated = vscode.Uri.joinPath(uri, "H2c Datenanbindung", "topology.json");
+            const snapshot = await vscode.workspace.fs.readFile(migrated);
             const topology = await store.loadTopology("h2c-example");
+            assert.deepStrictEqual(await vscode.workspace.fs.readFile(migrated), snapshot);
             const draft = configurationOf(topology.devices[0]);
             draft.hostname = "RouterSavedWithoutForm";
             await store.configureDevice(topology.id, topology.devices[0].id, draft);
@@ -274,7 +279,8 @@ suite("H2c device configuration", () => {
             draft.interfaces[0].subnetMask = "255.255.255.0";
             draft.interfaces[0].enabled = false;
             draft.interfaces[0].description = "Uplink zum Switch";
-            draft.interfaces[0].layer = 2;
+            draft.interfaces[0].layer = 3;
+            draft.interfaces[1].layer = 2;
             draft.protocols = [{ type: ProtocolType.Ospf, enabled: false }];
             await store.configureDevice(topology.id, router.id, draft);
             const loaded = await restarted.loadTopology(topology.id);
@@ -291,7 +297,8 @@ suite("H2c device configuration", () => {
                 assert.strictEqual(configured[key], draft[key]);
             }
             assert.strictEqual(h1c.interfaces[0].description, "Uplink zum Switch");
-            assert.strictEqual(h1c.interfaces[0].layer, 2);
+            assert.strictEqual(h1c.interfaces[0].layer, 3);
+            assert.strictEqual(h1c.interfaces[1].layer, 2);
             assert.strictEqual(configured.hostname, draft.hostname);
             assert.strictEqual(configured.interfaces[0].ipAddress, "10.0.0.1");
             assert.strictEqual(configured.interfaces[0].enabled, false);
