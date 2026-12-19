@@ -5,6 +5,17 @@ import { parseCiscoConfig } from "../../parser";
 import { validateConfiguration } from "../../validation/configValidator";
 
 suite("Parser editor diagnostics", () => {
+  test("highlights only the malformed ACL wildcard in the original document", async () => {
+    const document = await vscode.workspace.openTextDocument({
+      language: "topocheck",
+      content: "hostname R1\nip access-list extended LAN\n\tpermit  ip 10.0.0.0   0.0.0.999 any"
+    });
+    const diagnostics = validateConfiguration(document);
+    assert.strictEqual(diagnostics.length, 1);
+    assert.strictEqual(diagnostics[0].severity, vscode.DiagnosticSeverity.Error);
+    assert.strictEqual(document.getText(diagnostics[0].range), "0.0.0.999");
+  });
+
   test("accepts abbreviations in the editor without obsolete regex errors", async () => {
     const document = await vscode.workspace.openTextDocument({
       language: "topocheck", content: "h R1\nint gi0/0\n ip add 192.0.2.1 255.255.255.0\n no shut"

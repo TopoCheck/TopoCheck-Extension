@@ -1,30 +1,64 @@
 import { AclProtocol, Ipv4AclConfiguration, Ipv4AclRule } from "../models/ciscoProtocols";
 import { isValidIpv4Address } from "../models/ipv4";
 
-function readAddress(tokens: string[]) {
-  const first = tokens.shift()?.toLowerCase();
-  if (first === "any") {
-    return { address: "any", wildcard: "" };
-  }
-  const address = first === "host" ? tokens.shift() : first;
-  const wildcard = first === "host" ? "" : tokens.shift();
-  if (!address || !isValidIpv4Address(address) || wildcard === undefined ||
-      (wildcard !== "" && !isValidIpv4Address(wildcard))) {
-    return undefined;
-  }
-  return { address, wildcard };
-}
+type Report = (token: number, message: string, severity?: "error" | "warning") => void;
 
-function parseRule(command: string): Ipv4AclRule | undefined {
-  const tokens = command.split(/\s+/);
-  const action = tokens.shift()?.toLowerCase();
-  if ((action !== "permit" && action !== "deny") || tokens.shift()?.toLowerCase() !== "ip") {
-    return undefined;
+function parseRule(tokens: string[], report: Report): Ipv4AclRule | undefined {
+  const action = tokens[0].toLowerCase();
+  if (action !== "permit" && action !== "deny") {
+    report(0, "Ungültige ACL-Aktion. Erwartet: permit oder deny.");
+    return;
   }
-  const source = readAddress(tokens);
-  const destination = readAddress(tokens);
-  if (!source || !destination || tokens.length) {
-    return undefined;
+  if (!tokens[1]) {
+    report(1, "Unvollständige ACL-Regel. Nach der Aktion fehlt das Protokoll ip.");
+    return;
+  }
+  if (tokens[1].toLowerCase() !== "ip") {
+    report(1, "TopoCheck unterstützt in Extended ACLs derzeit nur das Protokoll ip.", "warning");
+    return;
+  }
+
+  let index = 2;
+  function readAddress(label: string) {
+    const first = tokens[index]?.toLowerCase();
+    if (!first) {
+      report(index, `ACL-Regel unvollständig. ${label} fehlt.`);
+      return;
+    }
+    if (first === "any") {
+      index++;
+      return { address: "any", wildcard: "" };
+    }
+    const host = first === "host";
+    if (host) {
+      index++;
+    }
+    const address = tokens[index];
+    if (!address || !isValidIpv4Address(address)) {
+      report(index, `${label}: Gültige IPv4-Adresse erwartet.`);
+      return;
+    }
+    index++;
+    if (host) {
+      return { address, wildcard: "" };
+    }
+    const wildcard = tokens[index];
+    if (!wildcard || !isValidIpv4Address(wildcard)) {
+      report(index, `${label}: Gültige IPv4-Wildcard-Maske erwartet.`);
+      return;
+    }
+    index++;
+    return { address, wildcard };
+  }
+
+  const source = readAddress("Quelle");
+  const destination = source && readAddress("Ziel");
+  if (!source || !destination) {
+    return;
+  }
+  if (index < tokens.length) {
+    report(index, "Unerwartete Angabe nach dem ACL-Ziel.");
+    return;
   }
   return {
     action, source: source.address, sourceWildcard: source.wildcard,
@@ -42,33 +76,59 @@ export class CiscoIosSecurityParser {
     this.current = undefined;
   }
 
-  public startAcl(name: string): void {
-    this.current = this.lists.get(name) ?? { name, rules: [] };
-    this.lists.set(name, this.current);
-  }
-
-  public parseEntry(command: string): boolean {
-    if (!this.current) {
+  public parseHeader(command: string, report: Report): boolean {
+    if (!/^ip access-list extended(?: |$)/i.test(command)) {
       return false;
     }
-    if (/^remark(?:\s|$)/i.test(command)) {
-      return true;
+    this.resetContext();
+    const [, , , name, extra] = command.split(" ");
+    if (!name) {
+      report(3, "Nach ip access-list extended fehlt der ACL-Name.");
+    } else if (extra) {
+      report(4, "Unerwartete Angabe nach dem ACL-Namen.");
+    } else {
+      this.current = this.lists.get(name) ?? { name, rules: [] };
+      this.lists.set(name, this.current);
     }
-    const rule = parseRule(command);
-    if (!rule) {
-      return false;
-    }
-    this.current.rules.push(rule);
     return true;
   }
 
-  public parseBinding(command: string, interfaceId: string): boolean {
-    const match = /^ip access-group (\S+) (in|out)$/i.exec(command);
-    if (!match) {
+  public parseEntry(command: string, report: Report): boolean {
+    if (!this.current) {
       return false;
     }
-    const direction = match[2].toLowerCase() === "in" ? "in" : "out";
-    this.bindings.set(match[1], { interfaceId, direction });
+    if (/^remark(?: |$)/i.test(command)) {
+      return true;
+    }
+    // Let the main parser handle section boundaries and global commands.
+    if (/^(?:exit|end|interface|router|ip|hostname|line|banner|configure|vlan|spanning-tree|username|enable|no)(?: |$)/i.test(command)) {
+      this.resetContext();
+      return false;
+    }
+    const rule = parseRule(command.split(" "), report);
+    if (rule) {
+      this.current.rules.push(rule);
+    }
+    return true;
+  }
+
+  public parseBinding(command: string, interfaceId: string | undefined, report: Report): boolean {
+    if (!/^ip access-group(?: |$)/i.test(command)) {
+      return false;
+    }
+    const [, , name, value, extra] = command.split(" ");
+    const direction = value?.toLowerCase();
+    if (!interfaceId) {
+      report(1, "ip access-group benötigt einen Interface-Abschnitt.");
+    } else if (!name || (!value && /^(in|out)$/i.test(name))) {
+      report(2, "Nach ip access-group fehlt der ACL-Name.");
+    } else if (direction !== "in" && direction !== "out") {
+      report(3, "Ungültige oder fehlende ACL-Richtung. Erwartet: in oder out.");
+    } else if (extra) {
+      report(4, "Unerwartete Angabe nach der ACL-Richtung.");
+    } else {
+      this.bindings.set(name, { interfaceId, direction });
+    }
     return true;
   }
 

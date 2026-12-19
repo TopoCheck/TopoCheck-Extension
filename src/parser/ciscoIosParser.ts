@@ -24,6 +24,8 @@ export interface ParserDiagnostic {
   message: string;
   /** Source command, when the diagnostic refers to a configuration line. */
   command?: string;
+  /** Zero-based UTF-16 offsets in the original line, end exclusive. */
+  span?: { start: number; end: number };
 }
 
 export interface CiscoIosParseResult {
@@ -182,24 +184,26 @@ const pendingDhcpPools: {
       continue;
     }
     command = expanded.command;
-    if (security.parseEntry(command)) {
+    const reportAcl = (tokenIndex: number, message: string, severity: ParserDiagnostic["severity"] = "error") => {
+      const tokens = [...rawLine.matchAll(/\S+/g)];
+      // Missing arguments have no range. Highlight the last available token.
+      const token = tokens[Math.min(tokenIndex, tokens.length - 1)];
+      diagnostics.push({ line, severity, message, command: rawLine.trim(),
+        span: { start: token.index, end: token.index + token[0].length } });
+    };
+    if (security.parseEntry(command, reportAcl)) {
       continue;
     }
-    if (!/^\s/.test(rawLine) || /^(?:exit|end|interface|router|ip|hostname|line|banner|configure|vlan)\b/i.test(command)) {
-      security.resetContext();
-    }
-    const aclHeader = /^ip access-list extended (\S+)$/i.exec(command);
-    if (aclHeader && options.deviceType === DeviceType.Router) {
+    if (options.deviceType === DeviceType.Router && security.parseHeader(command, reportAcl)) {
       finishDhcpPool(line);
       currentInterface = undefined;
       currentLineContext = undefined;
       protocolParser.resetContext();
       unsupportedSection = false;
-      security.startAcl(aclHeader[1]);
       continue;
     }
-    if (currentInterface && options.deviceType === DeviceType.Router &&
-        security.parseBinding(command, currentInterface.id)) {
+    if (options.deviceType === DeviceType.Router &&
+        security.parseBinding(command, currentInterface?.id, reportAcl)) {
       continue;
     }
     if (command === "end") {

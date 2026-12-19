@@ -9,6 +9,27 @@ function parse(...commands: string[]) {
 }
 
 suite("Cisco IOS IPv4 ACL parser", () => {
+  test("locates invalid ACL tokens and keeps valid rules after errors", () => {
+    const commands = [
+      "ip access-list extended", "ip access-list extended LAN",
+      " permitt ip any any", "\tpermit   ip host 300.1.1.1 any",
+      " deny ip 10.0.0.0 0.0.0.999 any", "deny ip any", "permit ip any host bad",
+      "permit ip any any extra", "deny ip any any", "exit",
+      "interface Gi0/0", " ip access-group LAN wrong", " ip access-group LAN"
+    ];
+    const result = parse(...commands);
+    assert.deepStrictEqual(result.diagnostics.map(({ line, severity, span }) => {
+      assert.strictEqual(severity, "error");
+      assert.ok(span);
+      return [line, commands[line - 2].slice(span.start, span.end)];
+    }), [[2, "extended"], [4, "permitt"], [5, "300.1.1.1"], [6, "0.0.0.999"],
+      [7, "any"], [8, "bad"], [9, "extra"], [13, "wrong"], [14, "LAN"]]);
+    const acl = result.device?.protocols.find(p => p instanceof AclProtocol);
+    assert.ok(acl instanceof AclProtocol);
+    assert.strictEqual(acl.configurations[0].rules.length, 1);
+    assert.strictEqual(acl.configurations[0].binding, undefined);
+  });
+
   test("reads ordered rules and resolves bindings before and after ACL definitions", () => {
     const result = parse(
       "interface Gi0/0", " ip access-group Lan in", " exit",
