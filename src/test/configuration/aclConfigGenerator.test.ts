@@ -10,6 +10,9 @@ import type { Device } from "../../modules/topology/models";
 import { TopologyStore } from "../../modules/topology/TopologyStore";
 import { configurationOf } from "../../shared/deviceConfiguration";
 import { DeviceConfigurationValidationError } from "../../shared/validateDeviceConfiguration";
+import { parseCiscoConfig } from "../../parser";
+import { compareAclConfiguration } from "../../validation/aclConfigComparator";
+import { validateConfiguration } from "../../validation/configValidator";
 
 suite("IPv4 ACL configuration generation", () => {
     let storage: vscode.Uri;
@@ -40,9 +43,94 @@ suite("IPv4 ACL configuration generation", () => {
     });
 
     async function readConfig(): Promise<string> {
-        const file = vscode.Uri.joinPath(storage, "ACL test", "Generated Configs", `${router.hostname}.cfg`);
+        const directory = await store.getTopologyConfigDirectory(topologyId, "generate");
+        const file = vscode.Uri.joinPath(directory, `${router.hostname}.cfg`);
         return Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
     }
+
+    suite("H3.d to H4.d ACL validation", () => {
+        let generated: string;
+        const first = " deny ip host 192.0.2.4 any";
+        const second = " permit ip 192.0.2.0 0.0.0.255 any";
+        const binding = " ip access-group LAB_FILTER in";
+
+        setup(async () => {
+            const draft = configurationOf(router);
+            draft.protocols = [{ type: ProtocolType.Acl, enabled: true, acls: [acl, {
+                name: "OUTBOUND",
+                rules: [{ action: "permit", source: "any", sourceWildcard: "", destination: "any", destinationWildcard: "" }],
+                binding: { interfaceId: router.interfaces[0].id, direction: "out" }
+            }] }];
+            await store.configureDevice(topologyId, router.id, draft);
+            assert.strictEqual(await new ConfigModule(store).generateForTopology(topologyId), 1);
+            generated = await readConfig();
+        });
+
+        async function compare(content: string) {
+            const expected = await store.loadNetworkDevice(topologyId, router.id);
+            const document = await vscode.workspace.openTextDocument({ language: "topocheck", content });
+            const options = { deviceId: expected.id, deviceType: expected.type };
+            const parsed = parseCiscoConfig(document.getText(), options);
+            assert.deepStrictEqual(parsed.diagnostics, []);
+            assert.ok(parsed.device);
+            const diagnostics = compareAclConfiguration(document, expected, parsed.device, parsed.aclSources);
+            return diagnostics.map(error => {
+                assert.strictEqual(error.source, "TopoCheck ACL");
+                assert.strictEqual(error.severity, vscode.DiagnosticSeverity.Error);
+                return { message: error.message, line: document.getText(error.range) };
+            });
+        }
+
+        test("accepts both generated ACLs on the same interface", async () => {
+            assert.ok(generated.includes("ip access-list extended LAB_FILTER"));
+            assert.ok(generated.includes("ip access-list extended OUTBOUND"));
+            assert.deepStrictEqual(await compare(generated), []);
+        });
+
+        test("marks only the invalid syntax token in a generated rule", async () => {
+            const document = await vscode.workspace.openTextDocument({
+                language: "topocheck", content: generated.replace("0.0.0.255", "0.0.0.999")
+            });
+            const errors = validateConfiguration(document);
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].severity, vscode.DiagnosticSeverity.Error);
+            assert.strictEqual(document.getText(errors[0].range), "0.0.0.999");
+        });
+
+        test("reports a missing middle rule only on its own ACL header", async () => {
+            const errors = await compare(generated.replace(second, ""));
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].line, "ip access-list extended LAB_FILTER");
+            assert.match(errors[0].message, /Regel 2 fehlt/);
+            assert.ok(errors[0].message.includes(second.trim()));
+        });
+
+        test("detects swapped permit and deny rules without reporting missing rules", async () => {
+            const errors = await compare(generated.replace(first + "\n" + second, second + "\n" + first));
+            assert.strictEqual(errors.length, 1);
+            assert.match(errors[0].message, /Reihenfolge/);
+            assert.strictEqual(errors[0].line, first);
+        });
+
+        test("detects an ACL moved to the second router interface", async () => {
+            const target = `interface ${router.interfaces[1].name}`;
+            const errors = await compare(generated.replace(binding, "").replace(target, target + "\n" + binding));
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].line, binding);
+            assert.ok(errors[0].message.includes(router.interfaces[0].name));
+            assert.ok(errors[0].message.includes(router.interfaces[1].name));
+        });
+
+        test("identifies the wrong direction and clears the error after correction", async () => {
+            const wrong = " ip access-group LAB_FILTER out";
+            const edited = generated.replace(binding, wrong);
+            const errors = await compare(edited);
+            assert.strictEqual(errors.length, 1);
+            assert.strictEqual(errors[0].line, wrong);
+            assert.match(errors[0].message, /LAB_FILTER.*\(out\).*\(in\)/);
+            assert.deepStrictEqual(await compare(edited.replace(wrong, binding)), []);
+        });
+    });
 
     test("persists ACL rules and generates a router config without RIP or OSPF", async () => {
         const draft = configurationOf(router);

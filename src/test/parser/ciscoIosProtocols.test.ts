@@ -181,7 +181,8 @@ suite("Cisco IOS supported configurations", () => {
       "!", "router ospf 1", " network 10.0.0.0 0.255.255.255 area 0.0.0.0",
       "interface Loopback0", " description Test", " ip address 10.0.0.1 255.255.255.255"
     ].join("\n"));
-    assert.deepStrictEqual(result.diagnostics, []);
+    assert.deepStrictEqual(result.diagnostics.map(d => [d.line, d.severity]), [[6, "error"]]);
+    assert.match(result.diagnostics[0].message, /Doppelte OSPF-Netzwerkanweisung/);
     const protocol = result.device?.protocols[0];
     assert.ok(protocol instanceof OspfProtocol);
     assert.strictEqual(protocol.processes.length, 1);

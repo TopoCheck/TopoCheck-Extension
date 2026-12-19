@@ -1,6 +1,7 @@
 import { DeviceType, InterfaceType, NetworkDevice, NetworkInterface } from "../models";
 import { CiscoIosProtocolParser, isIpv4Mask, parseSwitchport } from "./ciscoIosProtocolParser";
 import { expandCiscoCommand } from "./ciscoIosAbbreviations";
+import { AclSource, CiscoIosSecurityParser, NatSource } from "./ciscoIosSecurityParser";
 import { isValidIpv4Address } from "../models/ipv4";
 import {
     DhcpProtocol, SpanningTreeProtocol
@@ -23,12 +24,16 @@ export interface ParserDiagnostic {
   message: string;
   /** Source command, when the diagnostic refers to a configuration line. */
   command?: string;
+  /** Zero-based UTF-16 offsets in the original line, end exclusive. */
+  span?: { start: number; end: number };
 }
 
 export interface CiscoIosParseResult {
   /** Undefined when no valid hostname was found. Other errors may leave partial data. */
   device: NetworkDevice | undefined;
   diagnostics: ParserDiagnostic[];
+  aclSources?: ReadonlyMap<string, AclSource>;
+  natSource?: NatSource;
 }
 
 /** Parse the supported IOS subset without depending on the VS Code runtime. */
@@ -60,7 +65,6 @@ export function parseCiscoConfig(
   } | undefined;
 
 
-const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
 // DHCP-Pools werden zunächst gesammelt und später mit den Interfaces abgeglichen.
 const pendingDhcpPools: {
     line: number;
@@ -97,8 +101,10 @@ const pendingDhcpPools: {
     report(1, "error", "Die Konfiguration ist leer.");
     return { device: undefined, diagnostics };
   }
+  const dhcpProtocol = new DhcpProtocol(`${options.deviceId}:dhcp`);
   const protocolParser = new CiscoIosProtocolParser(options.deviceType, options.deviceId.trim());
   const spanningTree = createSpanningTreeState();
+  const security = new CiscoIosSecurityParser();
   let pendingExcludedAddresses: string[] = [];
   const finishDhcpPool = (line: number): void => {
       if (!currentDhcpPool) {
@@ -135,6 +141,7 @@ const pendingDhcpPools: {
     let command = rawLine.trim();
     // Globale Grundkonfiguration direkt erkennen
     if (command === "no ip domain-lookup") {
+        security.resetContext();
         noDomainLookup = true;
         currentInterface = undefined;
         currentLineContext = undefined;
@@ -159,6 +166,7 @@ const pendingDhcpPools: {
       continue;
     }
     if (command.startsWith("!")) {
+      security.resetContext();
       protocolParser.resetContext();
       currentInterface = undefined;
       unsupportedSection = false;
@@ -170,6 +178,7 @@ const pendingDhcpPools: {
       report(line, "error", expanded.error);
       // An ambiguous global header must not leave the preceding section active.
       if (!/^\s/.test(rawLine)) {
+        security.resetContext();
         currentInterface = undefined;
         protocolParser.resetContext();
         unsupportedSection = true;
@@ -177,6 +186,36 @@ const pendingDhcpPools: {
       continue;
     }
     command = expanded.command;
+    const reportSecurity = (tokenIndex: number, message: string, severity: ParserDiagnostic["severity"] = "error") => {
+      const tokens = [...rawLine.matchAll(/\S+/g)];
+      // Missing arguments have no range. Highlight the last available token.
+      const token = tokens[Math.min(tokenIndex, tokens.length - 1)];
+      diagnostics.push({ line, severity, message, command: rawLine.trim(),
+        span: { start: token.index, end: token.index + token[0].length } });
+    };
+    if (security.parseEntry(command, reportSecurity, index)) {
+      continue;
+    }
+    const isNat = options.deviceType === DeviceType.Router && /^ip nat(?: |$)/i.test(command);
+    const globalNat = isNat && /^ip nat inside source(?: |$)/i.test(command);
+    if (isNat) {
+      security.parseNat(command, currentInterface?.id, reportSecurity, index);
+      if (!globalNat) {
+        continue;
+      }
+    }
+    if (globalNat || (options.deviceType === DeviceType.Router && security.parseHeader(command, reportSecurity, index))) {
+      finishDhcpPool(line);
+      currentInterface = undefined;
+      currentLineContext = undefined;
+      protocolParser.resetContext();
+      unsupportedSection = false;
+      continue;
+    }
+    if (options.deviceType === DeviceType.Router &&
+        security.parseBinding(command, currentInterface?.id, reportSecurity, index)) {
+      continue;
+    }
     if (command === "end") {
       break;
     }
@@ -516,10 +555,6 @@ if (currentDhcpPool) {
   if (banner) {
     report(banner.line, "error", `Banner ist nicht abgeschlossen; Trennzeichen ${banner.delimiter} fehlt.`);
   }
-
-  if (banner) {
-    report(banner.line, "error", `Banner ist nicht abgeschlossen; Trennzeichen ${banner.delimiter} fehlt.`);
-  }
   if (!hostname) {
     report(1, "error", "Kein gültiger hostname-Befehl gefunden; das Gerät kann nicht erstellt werden.");
     return { device: undefined, diagnostics };
@@ -542,6 +577,18 @@ if (currentDhcpPool) {
       device.addProtocol(protocol);
   }
 
+  const acl = security.buildProtocol(options.deviceId.trim());
+  if (acl) {
+    device.addProtocol(acl);
+  }
+  const nat = security.buildNatProtocol(options.deviceId.trim());
+  if (nat) {
+    device.addProtocol(nat);
+  }
+  const pat = security.buildPatProtocol(options.deviceId.trim());
+  if (pat) {
+    device.addProtocol(pat);
+  }
   if (dhcpProtocol.pools.length > 0) {
       device.addProtocol(dhcpProtocol);
   }
@@ -555,7 +602,7 @@ if (currentDhcpPool) {
     device.addProtocol(protocol);
   }
 
-  return { device, diagnostics };
+  return { device, diagnostics, aclSources: security.sources, natSource: security.natSource };
 }
 
 function interfaceType(name: string): InterfaceType | undefined {

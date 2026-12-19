@@ -31,7 +31,11 @@
         }
       ],
       "protocols": [
-        { "id": "router-example-ospf", "type": "ospf", "enabled": true }
+        { "id": "router-example-ospf", "type": "ospf", "enabled": true,
+          "ospf": { "processes": [{
+            "processId": 1, "passiveInterfaceDefault": false, "passiveInterfaces": {},
+            "networks": [{ "address": "10.0.0.0", "wildcardMask": "0.0.0.255", "area": "0" }]
+          }] } }
       ]
     },
     {

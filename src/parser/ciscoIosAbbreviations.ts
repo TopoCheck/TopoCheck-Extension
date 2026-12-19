@@ -100,11 +100,15 @@ export function expandCiscoCommand(command: string, context: CommandContext): {
 }
 
 function expandInterfaceName(value: string): string {
+  return resolveInterfaceName(value) ?? value;
+}
+
+export function resolveInterfaceName(value: string): string | undefined {
   const match = /^([A-Za-z-]+)(\d+(?:\/\d+)*(?:\.\d+)?)$/.exec(value);
   if (!match) {
-    return value;
+    return undefined;
   }
   const types = ["Ethernet", "FastEthernet", "GigabitEthernet", "Loopback", "Vlan", "Serial", "Null", "Port-channel"];
   const matches = types.filter((type) => type.toLowerCase().startsWith(match[1].toLowerCase()));
-  return matches.length === 1 ? `${matches[0]}${match[2]}` : value;
+  return matches.length === 1 ? `${matches[0]}${match[2]}` : undefined;
 }

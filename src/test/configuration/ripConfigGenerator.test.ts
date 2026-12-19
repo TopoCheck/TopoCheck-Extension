@@ -28,6 +28,7 @@ suite("RipConfigGenerator", () => {
         }));
 
         const rip = new RipProtocol("rip-1");
+        rip.networks.push({ address: "192.168.1.0" });
         rip.enable();
         router.addProtocol(rip);
 
@@ -65,6 +66,7 @@ suite("RipConfigGenerator", () => {
         }
 
         const rip = new RipProtocol("rip-2");
+        rip.networks.push({ address: "192.168.1.0" }, { address: "192.168.1.0" });
         rip.enable();
         router.addProtocol(rip);
 
@@ -164,6 +166,7 @@ suite("RipConfigGenerator", () => {
         }));
 
         const rip = new RipProtocol("rip-5");
+        rip.networks.push({ address: "192.168.1.0" }, { address: "10.0.0.0" });
         rip.enable();
         router.addProtocol(rip);
 
