@@ -7,6 +7,7 @@ import type { PatConfiguration, StaticNatConfiguration } from "../../models/cisc
 import { ProtocolType } from "../../models/protocolType";
 import { DeviceType, NatProtocol } from "../../models";
 import { parseCiscoConfig } from "../../parser";
+import { compareNatConfiguration } from "../../validation/natConfigComparator";
 import { ConfigModule } from "../../modules/config/ConfigModule";
 import type { Device } from "../../modules/topology/models";
 import { TopologyStore } from "../../modules/topology/TopologyStore";
@@ -45,6 +46,92 @@ suite("NAT and PAT configuration generation", () => {
         const file = vscode.Uri.joinPath(directory, `${router.hostname}.cfg`);
         return Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
     }
+
+    suite("H3.d to H4.d static NAT validation", () => {
+        let generated: string;
+        const first = "ip nat inside source static 192.168.1.5 203.0.113.5";
+        const second = "ip nat inside source static 192.168.1.6 203.0.113.6";
+
+        setup(async () => {
+            const draft = configurationOf(router);
+            draft.protocols = [{ type: ProtocolType.Nat, enabled: true, nat }];
+            await store.configureDevice(topologyId, router.id, draft);
+            assert.strictEqual(await new ConfigModule(store).generateForTopology(topologyId), 1);
+            generated = await readConfig();
+        });
+
+        async function compare(content: string) {
+            const expected = await store.loadNetworkDevice(topologyId, router.id);
+            const document = await vscode.workspace.openTextDocument({ language: "topocheck", content });
+            const parsed = parseCiscoConfig(document.getText(), { deviceId: expected.id, deviceType: expected.type });
+            assert.deepStrictEqual(parsed.diagnostics, []);
+            assert.ok(parsed.device);
+            const errors = compareNatConfiguration(document, expected, parsed.device, parsed.natSource);
+            return errors.map(error => {
+                assert.strictEqual(error.source, "TopoCheck NAT");
+                assert.strictEqual(error.severity, vscode.DiagnosticSeverity.Error);
+                return { message: error.message, marked: document.getText(error.range).trim() };
+            });
+        }
+
+        test("accepts the generated file with both static mappings", async () => {
+            assert.ok(generated.includes(first) && generated.includes(second));
+            assert.deepStrictEqual(await compare(generated), []);
+        });
+
+        test("accepts reordered mappings with Windows line endings", async () => {
+            const edited = generated.replace(first + "\n" + second, second + "\n" + first);
+            assert.notStrictEqual(edited, generated);
+            assert.deepStrictEqual(await compare(edited.replaceAll("\n", "\r\n")), []);
+        });
+
+        test("reports only the missing rule and clears it after restoration", async () => {
+            const errors = await compare(generated.replace(second, ""));
+            assert.strictEqual(errors.length, 1);
+            assert.ok(errors[0].message.includes(second));
+            assert.strictEqual(errors[0].marked, first);
+            assert.deepStrictEqual(await compare(generated), []);
+        });
+
+        test("reports both missing mappings without losing the interface roles", async () => {
+            const errors = await compare(generated.replace(first, "").replace(second, ""));
+            assert.strictEqual(errors.length, 2);
+            for (const rule of [first, second]) {
+                assert.ok(errors.some(error => error.message.includes(rule)));
+            }
+        });
+
+        test("marks the incorrect local and global IP on different mappings", async () => {
+            const errors = await compare(generated.replace("192.168.1.5", "192.168.1.50")
+                .replace("203.0.113.6", "203.0.113.60"));
+            assert.strictEqual(errors.length, 2);
+            for (const ip of ["192.168.1.5", "203.0.113.6"]) {
+                assert.ok(errors.some(error => error.marked === ip + "0" && error.message.endsWith(ip + ".")));
+            }
+        });
+
+        test("marks both swapped roles on the corresponding interfaces", async () => {
+            const edited = generated.replace(/ip nat (inside|outside)$/gm,
+                (_, role) => role === "inside" ? "ip nat outside" : "ip nat inside");
+            const errors = await compare(edited);
+            assert.strictEqual(errors.length, 2);
+            for (const [index, role] of ["inside", "outside"].entries()) {
+                const error = errors.find(item => item.message.includes(router.interfaces[index].name));
+                assert.ok(error);
+                assert.ok(error.message.includes("ip nat " + role));
+                assert.strictEqual(error.marked, index === 0 ? "ip nat outside" : "ip nat inside");
+            }
+        });
+
+        test("reports missing roles even with all mappings intact", async () => {
+            const errors = await compare(generated.replace(/^ +ip nat (inside|outside)$/gm, ""));
+            assert.strictEqual(errors.length, 2);
+            for (const [index, role] of ["inside", "outside"].entries()) {
+                assert.ok(errors.some(error => error.message.includes(router.interfaces[index].name)
+                    && error.message.includes("fehlt") && error.message.includes("ip nat " + role)));
+            }
+        });
+    });
 
     test("persists mappings and generates both roles on a NAT-only router", async () => {
         const draft = configurationOf(router);
