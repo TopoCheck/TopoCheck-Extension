@@ -1,6 +1,5 @@
 
 import * as vscode from "vscode";
-import * as path from "path";
 
 import { validateConfiguration } from "./validation/configValidator";
 import { compareRoutingConfiguration } from "./validation/routingConfigComparator";
@@ -42,41 +41,6 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(diagnostics);
 
-  /**
-   * Findet das Topologie-Gerät, zu dem die geöffnete Konfigurationsdatei gehört.
-   */
-  async function findDeviceForDocument(
-    document: vscode.TextDocument
-  ): Promise<{ topologyId: string; deviceId: string } | undefined> {
-    const currentPath = path.normalize(path.resolve(document.uri.fsPath));
-
-    const topologies = await topologyModule.store.listTopologies();
-
-    for (const topology of topologies) {
-      for (const device of topology.devices) {
-        const configuredPath = device.config?.filePath;
-
-        if (!configuredPath) {
-          continue;
-        }
-
-        const storedPath = path.normalize(path.resolve(configuredPath));
-
-        if (
-          process.platform === "win32"
-            ? currentPath.toLowerCase() === storedPath.toLowerCase()
-            : currentPath === storedPath
-        ) {
-          return {
-            topologyId: topology.id,
-            deviceId: device.id
-          };
-        }
-      }
-    }
-
-    return undefined;
-  }
 
   /**
    * Führt Syntaxprüfung und Soll-Ist-Vergleich aus.
@@ -96,7 +60,9 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
-    const matchingDevice = await findDeviceForDocument(document);
+    const matchingDevice = document.uri.scheme === "file"
+      ? await topologyModule.store.resolveConfigFile(document.uri.fsPath)
+      : undefined;
 
     // Wenn keine Zuordnung existiert, wird zumindest die Syntax geprüft.
     if (!matchingDevice) {
@@ -171,7 +137,8 @@ export function activate(context: vscode.ExtensionContext): void {
                   document,
                   await topologyModule.store.loadTopology(matchingDevice.topologyId),
                   matchingDevice.deviceId,
-                  parseResult.device
+                  parseResult.device,
+                  matchingDevice.configDirectory
                 )
               : [])
         ]

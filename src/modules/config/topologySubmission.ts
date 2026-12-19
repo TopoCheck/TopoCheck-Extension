@@ -9,8 +9,9 @@ import { generateSwitchingConfigurations, switchingInputFromTopology } from "../
 import type { Device, Topology } from "../topology/models";
 import type { TopologyStore } from "../topology/TopologyStore";
 import type { ConfigModule } from "./ConfigModule";
+import { configFileName, configFolders } from "./configPaths";
 
-export type SubmissionMode = "generate" | "write";
+export type SubmissionMode = keyof typeof configFolders;
 
 const output = vscode.window.createOutputChannel("TopoCheck");
 
@@ -59,12 +60,12 @@ async function generatedFiles(store: TopologyStore, configModule: ConfigModule, 
     reportWarnings(topology, [...adapterWarnings, ...warnings]);
     const files = configs.map((config) => {
         const device = topology.devices.find((item) => item.id === config.deviceId)!;
-        return { device, name: fileName(device), content: config.config };
+        return { device, name: configFileName(device), content: config.config };
     });
     for (const device of topology.devices) {
         if (device.type !== "router") { continue; }
         const router = await store.loadNetworkDevice(topology.id, device.id);
-        files.push({ device, name: fileName(device), content: configModule.generateForRouter(router) });
+        files.push({ device, name: configFileName(device), content: configModule.generateForRouter(router) });
     }
     return files;
 }
@@ -74,7 +75,7 @@ function templateFiles(topology: Topology) {
         .filter((device) => device.type !== "pc")
         .map((device) => ({
             device,
-            name: fileName(device),
+            name: configFileName(device),
             content: `! ${device.hostname} - eigene Konfiguration\n`
         }));
 }
@@ -94,10 +95,4 @@ async function existingFiles(folder: vscode.Uri, names: string[]): Promise<strin
         catch { /* Datei existiert nicht */ }
     }
     return found;
-}
-
-function fileName(device: Device): string { return `${safeName(device.hostname)}.cfg`; }
-
-function safeName(name: string): string {
-    return name.trim().replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "") || "topologie";
 }

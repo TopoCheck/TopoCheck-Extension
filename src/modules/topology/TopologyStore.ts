@@ -1,4 +1,6 @@
 import * as vscode from "vscode";
+import * as path from "path";
+import { configFileName, configFolders, samePath } from "../config/configPaths";
 import { isProtocolComplete } from "../../shared/switchingSettings";
 import { randomUUID } from "crypto";
 import { isFinitePoint, roundPoint } from "../../shared/geometry";
@@ -215,6 +217,38 @@ export class TopologyStore implements vscode.Disposable {
         const device = this.findDeviceOrThrow(topology, deviceId);
         return toNetworkDevice(device, topology.devices.filter((item) => item.id !== deviceId)
             .map((item) => item.hostname));
+    }
+
+    /** Both submission modes belong to the same device, regardless of the last saved filePath. */
+    public async resolveConfigFile(filePath: string): Promise<{
+        topologyId: string; deviceId: string; configDirectory?: string;
+    } | undefined> {
+        const directory = path.dirname(filePath);
+        const parent = path.dirname(directory);
+        if (samePath(path.dirname(parent), this.storageUri.fsPath) &&
+            Object.values(configFolders).some(folder => samePath(directory, path.join(parent, folder)))) {
+            const file = vscode.Uri.file(path.join(parent, "topology.json"));
+            try {
+                const raw = await vscode.workspace.fs.readFile(file);
+                const topology = migrateTopology(JSON.parse(Buffer.from(raw).toString("utf8")));
+                const device = topology.devices.find(item => item.type !== "pc" &&
+                    samePath(filePath, path.join(directory, configFileName(item))));
+                if (device) {
+                    return { topologyId: topology.id, deviceId: device.id, configDirectory: directory };
+                }
+            } catch {
+                // A directory without a readable topology may still have an explicit file mapping.
+            }
+        }
+
+        // Preserve previously assigned custom paths outside the two standard folders.
+        for (const topology of await this.listTopologies()) {
+            const device = topology.devices.find(item => item.config?.filePath && samePath(item.config.filePath, filePath));
+            if (device) {
+                return { topologyId: topology.id, deviceId: device.id };
+            }
+        }
+        return undefined;
     }
 
     public async listTopologies(): Promise<Topology[]> {
@@ -967,7 +1001,7 @@ export class TopologyStore implements vscode.Disposable {
 
         const generatedDirectory = vscode.Uri.joinPath(
             topologyDirectory,
-            "Generierte Konfigurationen"
+            configFolders.generate
         );
 
         await this.fileWriter.createDirectory(generatedDirectory);
@@ -1028,10 +1062,7 @@ export class TopologyStore implements vscode.Disposable {
         const topology = await this.loadTopology(topologyId);
         const topologyDirectory = await this.getTopologyDirectory(topology);
 
-        const folderName =
-            mode === "generate"
-                ? "Generierte Konfigurationen"
-                : "Eigene Konfigurationen";
+        const folderName = configFolders[mode];
 
         const configDirectory = vscode.Uri.joinPath(
             topologyDirectory,

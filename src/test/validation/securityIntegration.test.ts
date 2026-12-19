@@ -87,6 +87,50 @@ suite("H4.d security integration", function () {
         return { text, validate };
     }
 
+    test("validates both folders after switching submission modes, including abbreviated interfaces", async () => {
+        const { id, deviceId, file } = await generate(store, true);
+        const own = vscode.Uri.joinPath(await store.getTopologyConfigDirectory(id, "write"), "R1.cfg");
+        const content = [
+            "! R1 - eigene Konfiguration", "hostname R1", "ip nat inside source static 192.168.1.5 203.0.113.5", "",
+            "int gig0/0", "no shut", "ip nat inside", "exit", "",
+            "int gig0/1", "no shut", "ip nat inside", "exit"
+        ].join("\n");
+        await vscode.workspace.fs.writeFile(own, Buffer.from(content));
+        const match = await store.resolveConfigFile(own.fsPath);
+        assert.ok(match);
+        assert.strictEqual(match.topologyId, id);
+        assert.strictEqual(match.deviceId, deviceId);
+        assert.strictEqual(match.configDirectory, path.dirname(own.fsPath));
+        const expected = await store.loadNetworkDevice(match.topologyId, match.deviceId);
+        const document = await vscode.workspace.openTextDocument(own);
+        const parsed = parseCiscoConfig(document.getText(), { deviceId, deviceType: expected.type });
+        assert.ok(parsed.device);
+        const errors = compareNatConfiguration(document, expected, parsed.device, parsed.natSource);
+        assert.strictEqual(errors.length, 1);
+        assert.strictEqual(errors[0].range.start.line, 11);
+        assert.match(errors[0].message, /GigabitEthernet0\/1.*ip nat outside/);
+
+        await store.setDeviceConfig(id, deviceId, own.fsPath);
+        assert.deepStrictEqual(await store.resolveConfigFile(file.fsPath), {
+            topologyId: id, deviceId, configDirectory: path.dirname(file.fsPath)
+        });
+        assert.strictEqual((await store.loadTopology(id)).devices[0].config?.filePath, own.fsPath);
+    });
+
+    test("isolates same-named devices and supports unlinked templates and custom paths", async () => {
+        const first = await generate(store, true);
+        const other = await store.createTopology("Other");
+        const router = await store.addDevice(other.id, { type: "router" });
+        const folder = await store.getTopologyConfigDirectory(other.id, "write");
+        const own = vscode.Uri.joinPath(folder, "R1.cfg");
+        assert.strictEqual((await store.resolveConfigFile(own.fsPath))?.deviceId, router.id);
+        assert.strictEqual((await store.resolveConfigFile(first.file.fsPath))?.deviceId, first.deviceId);
+        const custom = vscode.Uri.joinPath(storage, "R1.cfg");
+        assert.strictEqual(await store.resolveConfigFile(custom.fsPath), undefined);
+        await store.setDeviceConfig(other.id, router.id, custom.fsPath);
+        assert.deepStrictEqual(await store.resolveConfigFile(custom.fsPath), { topologyId: other.id, deviceId: router.id });
+    });
+
     test("accepts a router without ACL, NAT or PAT", async () => {
         const { text } = await roundTrip(false);
         assert.doesNotMatch(text, /ip (access-list|access-group|nat) /);

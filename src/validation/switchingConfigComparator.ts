@@ -6,6 +6,7 @@ import type { NetworkDevice } from "../models";
 import { DeviceType } from "../models/deviceType";
 import { parseCiscoConfig } from "../parser";
 import type { Topology } from "../modules/topology/models";
+import { configFileName, samePath } from "../modules/config/configPaths";
 import {
     expectedSwitchFromTopology,
     indexConfigLines,
@@ -36,10 +37,11 @@ export async function compareSwitchingConfiguration(
     document: vscode.TextDocument,
     topology: Topology,
     deviceId: string,
-    actual: NetworkDevice
+    actual: NetworkDevice,
+    configDirectory?: string
 ): Promise<vscode.Diagnostic[]> {
     const expected = expectedSwitchFromTopology(topology, deviceId);
-    const peers = expected ? await loadPeerConfigs(topology, expected.peerDeviceIds) : new Map<string, PeerConfig>();
+    const peers = expected ? await loadPeerConfigs(topology, expected.peerDeviceIds, configDirectory) : new Map<string, PeerConfig>();
     const findings = validateSwitchConfiguration({
         actual,
         expected,
@@ -98,14 +100,18 @@ function lineRange(document: vscode.TextDocument, line: number): vscode.Range {
 }
 
 /** Offene (evtl. ungespeicherte) Editoren haben Vorrang vor der Datei auf der Festplatte. */
-async function loadPeerConfigs(topology: Topology, peerDeviceIds: ReadonlyMap<string, string>): Promise<Map<string, PeerConfig>> {
+async function loadPeerConfigs(topology: Topology, peerDeviceIds: ReadonlyMap<string, string>,
+    configDirectory?: string): Promise<Map<string, PeerConfig>> {
     const peers = new Map<string, PeerConfig>();
     for (const [hostname, deviceId] of peerDeviceIds) {
-        const filePath = topology.devices.find((device) => device.id === deviceId)?.config?.filePath;
+        const peer = topology.devices.find((device) => device.id === deviceId);
+        if (!peer) { continue; }
+        // Never mix generated and user-written switch configurations in a link check.
+        const filePath = configDirectory ? path.join(configDirectory, configFileName(peer)) : peer.config?.filePath;
         if (!filePath) { continue; }
 
         const resolved = path.resolve(filePath);
-        const open = vscode.workspace.textDocuments.find((doc) => path.resolve(doc.uri.fsPath) === resolved);
+        const open = vscode.workspace.textDocuments.find(doc => doc.uri.scheme === "file" && samePath(doc.uri.fsPath, resolved));
         const text = open?.getText() ?? await fs.readFile(resolved, "utf8").catch(() => undefined);
         if (text === undefined) { continue; }
 
