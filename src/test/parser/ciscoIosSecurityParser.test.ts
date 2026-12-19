@@ -1,12 +1,49 @@
 import * as assert from "assert";
 import { DeviceType } from "../../models";
-import { AclProtocol, NatProtocol } from "../../models/ciscoProtocols";
+import { AclProtocol, NatProtocol, PatProtocol } from "../../models/ciscoProtocols";
 import { parseCiscoConfig } from "../../parser";
 
 function parse(...commands: string[]) {
   return parseCiscoConfig(["hostname R1", ...commands].join("\n"),
     { deviceId: "r1", deviceType: DeviceType.Router });
 }
+
+suite("Cisco IOS interface-based PAT parser", () => {
+  const prefix = "ip nat inside source list";
+
+  test("preserves ACL case and the explicit outside reference alongside static NAT", () => {
+    const result = parse("interface Gi0/0", " ip nat inside", "interface Gi0/1", " ip nat outside",
+      "ip nat inside source static 10.0.0.1 203.0.113.1",
+      "IP NAT INSIDE SOURCE LIST Lab_Net INTERFACE Gi0/2 OVERLOAD");
+    assert.deepStrictEqual(result.diagnostics, []);
+    const pat = result.device?.protocols.find(p => p instanceof PatProtocol);
+    const nat = result.device?.protocols.find(p => p instanceof NatProtocol);
+    assert.ok(pat instanceof PatProtocol && pat.enabled);
+    assert.ok(nat instanceof NatProtocol);
+    assert.strictEqual(nat.configuration.outsideInterfaceId, "r1:GigabitEthernet0/1");
+    assert.deepStrictEqual(pat.configuration, {
+      aclName: "Lab_Net", insideInterfaceId: "r1:GigabitEthernet0/0", outsideInterfaceId: "r1:GigabitEthernet0/2"
+    });
+  });
+
+  test("rejects incomplete commands and extra tokens without creating a PAT protocol", () => {
+    const suffixes = ["", " interface Gi0/1 overload", " LAN", " LAN interface",
+      " LAN interface bad overload", " LAN interface Gi0/1", " LAN interface Gi0/1 overloadd",
+      " LAN interface Gi0/1 overload extra"];
+    const result = parse(...suffixes.map(suffix => prefix + suffix));
+    assert.deepStrictEqual(result.diagnostics.map(d => d.line), suffixes.map((_, i) => i + 2));
+    assert.ok(result.diagnostics.every(d => d.severity === "error" && d.span));
+    assert.ok(!result.device?.protocols.some(p => p instanceof PatProtocol));
+  });
+
+  test("recovers after missing overload and distinguishes unsupported pools", () => {
+    const result = parse(prefix + " LAN interface Gi0/1", prefix + " LAN pool PUBLIC overload",
+      prefix + " LAN interface Gi0/1 overload");
+    assert.deepStrictEqual(result.diagnostics.map(d => d.severity), ["error", "warning"]);
+    assert.match(result.diagnostics[0].message, /overload/);
+    assert.deepStrictEqual(result.natSource?.patRules, [{ aclName: "LAN", outsideName: "GigabitEthernet0/1", line: 3 }]);
+  });
+});
 
 suite("Cisco IOS static NAT parser", () => {
   test("reads interface roles before multiple mappings and exits interface mode", () => {

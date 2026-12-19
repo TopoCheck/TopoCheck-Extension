@@ -589,6 +589,10 @@ if (currentDhcpPool) {
   if (nat) {
     device.addProtocol(nat);
   }
+  const pat = security.buildPatProtocol(options.deviceId.trim());
+  if (pat) {
+    device.addProtocol(pat);
+  }
   if (dhcpProtocol.pools.length > 0) {
       device.addProtocol(dhcpProtocol);
   }

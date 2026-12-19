@@ -1,5 +1,6 @@
-import { AclProtocol, Ipv4AclConfiguration, Ipv4AclRule, NatProtocol, StaticNatMapping } from "../models/ciscoProtocols";
+import { AclProtocol, Ipv4AclConfiguration, Ipv4AclRule, NatProtocol, PatProtocol, StaticNatMapping } from "../models/ciscoProtocols";
 import { isValidIpv4Address } from "../models/ipv4";
+import { resolveInterfaceName } from "./ciscoIosAbbreviations";
 
 type Report = (token: number, message: string, severity?: "error" | "warning") => void;
 
@@ -77,11 +78,12 @@ function parseRule(tokens: string[], report: Report): Ipv4AclRule | undefined {
 export interface NatSource {
   roles: { interfaceId: string; role: "inside" | "outside"; line: number }[];
   mappingLines: number[];
+  patRules: { aclName: string; outsideName: string; line: number }[];
 }
 
 /** Security commands supported by the H3.d generator. */
 export class CiscoIosSecurityParser {
-  public readonly natSource: NatSource = { roles: [], mappingLines: [] };
+  public readonly natSource: NatSource = { roles: [], mappingLines: [], patRules: [] };
   private readonly mappings: StaticNatMapping[] = [];
   private readonly lists = new Map<string, Ipv4AclConfiguration>();
   public readonly sources = new Map<string, AclSource>();
@@ -115,11 +117,11 @@ export class CiscoIosSecurityParser {
       return;
     }
     if (role !== "inside" || source !== "source") {
-      report(3, "Unerwartete Angabe nach der NAT-Rolle. Statische Regel: ip nat inside source static <lokal> <global>.");
+      report(3, "Unerwartete Angabe nach der NAT-Rolle. NAT- und PAT-Regeln beginnen mit ip nat inside source.");
     } else if (kind === "list") {
-      report(4, "Dynamisches NAT und PAT werden noch nicht ausgewertet.", "warning");
+      this.parsePat(command, report, index);
     } else if (kind !== "static") {
-      report(4, "Unvollständige oder ungültige NAT-Regel. Erwartet: ip nat inside source static <lokal> <global>.");
+      report(4, "Nach ip nat inside source wird static für NAT oder list für PAT erwartet.");
     } else if (!localAddress || !isValidIpv4Address(localAddress)) {
       report(5, "Statisches NAT: Lokale IPv4-Adresse fehlt oder ist ungültig.");
     } else if (!globalAddress || !isValidIpv4Address(globalAddress)) {
@@ -132,15 +134,52 @@ export class CiscoIosSecurityParser {
     }
   }
 
+  private parsePat(command: string, report: Report, index: number): void {
+    // Preserve the ACL name exactly as written, independently of IOS keyword casing.
+    const [aclName, keyword, port, overload, extra] = command.split(" ").slice(5);
+    const outsideName = port && resolveInterfaceName(port);
+    if (!aclName || (aclName.toLowerCase() === "interface" && keyword?.toLowerCase() !== "interface")) {
+      report(5, "PAT: Nach list fehlt der ACL-Name.");
+    } else if (keyword?.toLowerCase() === "pool") {
+      report(6, "Dynamisches NAT mit Adresspool wird nicht unterstützt.", "warning");
+    } else if (keyword?.toLowerCase() !== "interface") {
+      report(6, "PAT: Nach dem ACL-Namen wird interface erwartet.");
+    } else if (!outsideName) {
+      report(7, "PAT: Das Outside-Interface fehlt oder ist ungültig.");
+    } else if (overload?.toLowerCase() !== "overload") {
+      report(8, "PAT: Nach dem Outside-Interface wird overload erwartet.");
+    } else if (extra) {
+      report(9, "PAT: Unerwartete Angabe nach overload.");
+    } else {
+      this.natSource.patRules.push({ aclName, outsideName, line: index });
+    }
+  }
+
+  private roleId(role: "inside" | "outside"): string {
+    return this.natSource.roles.find(entry => entry.role === role)?.interfaceId ?? "";
+  }
+
+  public buildPatProtocol(deviceId: string): PatProtocol | undefined {
+    // H3.d models one PAT rule. Keep all source entries for subsequent comparisons.
+    const rule = this.natSource.patRules[0];
+    if (!rule) {
+      return undefined;
+    }
+    return new PatProtocol(`${deviceId}:pat`, true, {
+      aclName: rule.aclName,
+      insideInterfaceId: this.roleId("inside"),
+      outsideInterfaceId: `${deviceId}:${rule.outsideName}`
+    });
+  }
+
   public buildNatProtocol(deviceId: string): NatProtocol | undefined {
     // Inside/outside alone also occur with PAT. Only static mappings imply static NAT.
     if (!this.mappings.length) {
       return undefined;
     }
-    const roles = this.natSource.roles;
     return new NatProtocol(`${deviceId}:nat`, true, {
-      insideInterfaceId: roles.find(entry => entry.role === "inside")?.interfaceId ?? "",
-      outsideInterfaceId: roles.find(entry => entry.role === "outside")?.interfaceId ?? "",
+      insideInterfaceId: this.roleId("inside"),
+      outsideInterfaceId: this.roleId("outside"),
       mappings: this.mappings
     });
   }

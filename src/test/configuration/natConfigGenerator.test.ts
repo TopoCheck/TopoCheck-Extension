@@ -5,7 +5,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import type { PatConfiguration, StaticNatConfiguration } from "../../models/ciscoProtocols";
 import { ProtocolType } from "../../models/protocolType";
-import { DeviceType, NatProtocol } from "../../models";
+import { DeviceType, NatProtocol, PatProtocol } from "../../models";
 import { parseCiscoConfig } from "../../parser";
 import { compareNatConfiguration } from "../../validation/natConfigComparator";
 import { ConfigModule } from "../../modules/config/ConfigModule";
@@ -229,7 +229,15 @@ suite("NAT and PAT configuration generation", () => {
         assert.deepStrictEqual(configurationOf(savedRouter).protocols, draft.protocols);
 
         assert.strictEqual(await new ConfigModule(store).generateForTopology(topologyId), 1);
-        assert.strictEqual(await readConfig(), [
+        const generated = await readConfig();
+        const parsed = parseCiscoConfig(generated, { deviceId: router.id, deviceType: DeviceType.Router });
+        assert.deepStrictEqual(parsed.diagnostics, []);
+        const pat = parsed.device?.protocols.find(p => p instanceof PatProtocol);
+        assert.ok(pat instanceof PatProtocol);
+        assert.strictEqual(pat.configuration.aclName, "PAT_SOURCES");
+        assert.strictEqual(parsed.device?.findInterface(pat.configuration.insideInterfaceId)?.name, router.interfaces[0].name);
+        assert.strictEqual(parsed.device?.findInterface(pat.configuration.outsideInterfaceId)?.name, router.interfaces[1].name);
+        assert.strictEqual(generated, [
             "! --- Grundkonfiguration ---",
             `hostname ${router.hostname}`, "no ip domain-lookup", "",
             "! --- IPv4-ACLs ---",
