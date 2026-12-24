@@ -1,13 +1,30 @@
 {
   "name": "topocheck",
   "displayName": "TopoCheck",
-  "description": "Network configuration learning and validation",
-  "version": "0.0.1",
+  "publisher": "TopoCheck",
+  "icon": "images/DA_Logo.png",
+  "description": "Grafische Erstellung von Netzwerktopologien und Überprüfung von Cisco-IOS-Konfigurationen.",
+  "version": "0.0.3",
+  "license": "MIT",
+  "homepage": "https://github.com/TopoCheck/TopoCheck-Extension",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TopoCheck/TopoCheck-Extension.git"
+  },
+  "keywords": [
+    "Netzwerk",
+    "Netzwerktechnik",
+    "Netzwerktopologie",
+    "Topologie",
+    "Cisco",
+    "Cisco IOS",
+    "Konfiguration"
+  ],
   "engines": {
     "vscode": "^1.125.0"
   },
   "categories": [
-    "Other"
+    "Education"
   ],
   "activationEvents": [
     "onLanguage:topocheck",
@@ -24,45 +41,40 @@
           "Cisco Configuration"
         ],
         "extensions": [
-          ".cfg",
-          ".ios"
+          ".cfg"
         ]
       }
     ],
     "commands": [
       {
-        "command": "topocheck.helloWorld",
-        "title": "Hello World"
-      },
-      {
         "command": "topocheck.validate",
-        "title": "Validate Current Configuration",
+        "title": "Aktuelle Konfiguration überprüfen",
         "category": "TopoCheck"
       },
       {
         "command": "topocheck.topology.create",
-        "title": "Create Topology",
+        "title": "Topologie erstellen",
         "category": "TopoCheck"
       },
       {
         "command": "topocheck.topology.open",
-        "title": "Open Topology View",
+        "title": "Topologie-Ansicht öffnen",
         "category": "TopoCheck",
         "icon": "$(type-hierarchy)"
       },
       {
         "command": "topocheck.topologyView.renameDevice",
-        "title": "Rename Device",
+        "title": "Gerät umbenennen",
         "category": "TopoCheck"
       },
       {
         "command": "topocheck.topologyView.deleteDevice",
-        "title": "Delete Device",
+        "title": "Gerät löschen",
         "category": "TopoCheck"
       },
       {
         "command": "topocheck.topologyView.configureDevice",
-        "title": "Configure Device…",
+        "title": "Gerät konfigurieren",
         "category": "TopoCheck"
       }
     ],
