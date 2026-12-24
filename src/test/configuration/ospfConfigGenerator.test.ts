@@ -44,7 +44,8 @@ suite("OspfConfigGenerator", () => {
             [
                 "router ospf 1",
                 " router-id 1.1.1.1",
-                " network 192.168.1.0 0.0.0.255 area 0"
+                " network 192.168.1.0 0.0.0.255 area 0",
+                " exit"
             ].join("\n")
         );
     });
@@ -168,7 +169,7 @@ suite("OspfConfigGenerator", () => {
     });
 
 
-    test("automatically detects networks from Layer 3 interfaces", () => {
+    test("generates the configured network for a Layer 3 interface", () => {
         const router = new NetworkDevice({
             id: "router-auto-1",
             hostname: "R-AUTO1",
@@ -188,7 +189,7 @@ suite("OspfConfigGenerator", () => {
         ospf.enable();
         ospf.processes.push({
             processId: 1,
-            networks: [],
+            networks: [{ address: "192.168.1.0", wildcardMask: "0.0.0.255", area: "0" }],
             passiveInterfaceDefault: false,
             passiveInterfaces: {}
         });
@@ -269,7 +270,7 @@ suite("OspfConfigGenerator", () => {
         );
     });
 
-    test("combines automatically detected and manually configured networks", () => {
+    test("does not advertise unselected interface networks alongside a configured network", () => {
         const router = new NetworkDevice({
             id: "router-auto-4",
             hostname: "R-AUTO4",
@@ -303,7 +304,7 @@ suite("OspfConfigGenerator", () => {
         const result = new OspfConfigGenerator().generate(router);
 
         assert.ok(
-            result.includes("network 192.168.1.0 0.0.0.255 area 0")
+            !result.includes("network 192.168.1.0 0.0.0.255 area 0")
         );
         assert.ok(
             result.includes("network 10.0.0.0 0.0.0.255 area 1")

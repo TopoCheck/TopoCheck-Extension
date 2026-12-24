@@ -10,7 +10,8 @@ export function validateConfiguration(
   return parseCiscoConfig(document.getText(), options).diagnostics.map((item) => {
     const lineIndex = Math.max(0, Math.min(item.line - 1, document.lineCount - 1));
     const diagnostic = new vscode.Diagnostic(
-      document.lineAt(lineIndex).range,
+      item.span ? new vscode.Range(lineIndex, item.span.start, lineIndex, item.span.end)
+        : document.lineAt(lineIndex).range,
       item.message,
       item.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning
     );

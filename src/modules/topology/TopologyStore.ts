@@ -1,4 +1,7 @@
 import * as vscode from "vscode";
+import * as path from "path";
+import { configFileName, configFolders, samePath } from "../config/configPaths";
+import { isProtocolComplete } from "../../shared/switchingSettings";
 import { randomUUID } from "crypto";
 import { isFinitePoint, roundPoint } from "../../shared/geometry";
 import { isHostnameTaken, nextHostname, validateHostname } from "./hostname";
@@ -17,7 +20,16 @@ import {
     Position,
     Topology,
 } from "./models";
-import { RipProtocol, OspfProtocol } from "../../models/ciscoProtocols";
+import {
+    AclProtocol,
+    DhcpProtocol,
+    DhcpPoolConfiguration,
+    NatProtocol,
+    OspfProtocol,
+    PatProtocol,
+    RipProtocol,
+    StaticRouteProtocol
+} from "../../models/ciscoProtocols";
 
 /** Arten von Änderungen auf die andere module reagieren können. */
 export enum TopologyChangeType {
@@ -205,6 +217,38 @@ export class TopologyStore implements vscode.Disposable {
         const device = this.findDeviceOrThrow(topology, deviceId);
         return toNetworkDevice(device, topology.devices.filter((item) => item.id !== deviceId)
             .map((item) => item.hostname));
+    }
+
+    /** Both submission modes belong to the same device, regardless of the last saved filePath. */
+    public async resolveConfigFile(filePath: string): Promise<{
+        topologyId: string; deviceId: string; configDirectory?: string;
+    } | undefined> {
+        const directory = path.dirname(filePath);
+        const parent = path.dirname(directory);
+        if (samePath(path.dirname(parent), this.storageUri.fsPath) &&
+            Object.values(configFolders).some(folder => samePath(directory, path.join(parent, folder)))) {
+            const file = vscode.Uri.file(path.join(parent, "topology.json"));
+            try {
+                const raw = await vscode.workspace.fs.readFile(file);
+                const topology = migrateTopology(JSON.parse(Buffer.from(raw).toString("utf8")));
+                const device = topology.devices.find(item => item.type !== "pc" &&
+                    samePath(filePath, path.join(directory, configFileName(item))));
+                if (device) {
+                    return { topologyId: topology.id, deviceId: device.id, configDirectory: directory };
+                }
+            } catch {
+                // A directory without a readable topology may still have an explicit file mapping.
+            }
+        }
+
+        // Preserve previously assigned custom paths outside the two standard folders.
+        for (const topology of await this.listTopologies()) {
+            const device = topology.devices.find(item => item.config?.filePath && samePath(item.config.filePath, filePath));
+            if (device) {
+                return { topologyId: topology.id, deviceId: device.id };
+            }
+        }
+        return undefined;
     }
 
     public async listTopologies(): Promise<Topology[]> {
@@ -457,23 +501,40 @@ export class TopologyStore implements vscode.Disposable {
                 vtyPassword: model.vtyPassword, banner: model.banner,
                 interfaces: device.interfaces.map((iface) => {
                     const configured = model.findInterface(iface.id)!;
+                    const input = configuration.interfaces.find((item) => item.id === iface.id);
                     return {
                         ...iface, type: configured.type, enabled: configured.enabled,
                         ipAddress: configured.ipAddress, subnetMask: configured.subnetMask,
-                        description: configured.description, layer: configured.layer
+                        description: configured.description, layer: configured.layer,
+                        accessVlan: input?.accessVlan, portMode: input?.portMode
                     };
                 }),
                 protocols: model.protocols.map((protocol) => {
+                    // H3b: Ein unvollständiges Protokoll bleibt gespeichert, wird aber nie als aktiviert übernommen.
+                    const settings = configuration.protocols.find((item) => item.type === protocol.type)?.settings;
                     const base = {
                         id: protocol.id,
                         type: protocol.type,
-                        enabled: protocol.enabled
+                        enabled: protocol.enabled && isProtocolComplete(protocol.type, settings),
+                        ...(settings ? { settings } : {})
                     };
+
+                    if (protocol instanceof AclProtocol) {
+                        return { ...base, acls: protocol.configurations };
+                    }
+                    if (protocol instanceof NatProtocol) {
+                        return { ...base, nat: protocol.configuration };
+                    }
+                    if (protocol instanceof PatProtocol) {
+                        return { ...base, pat: protocol.configuration };
+                    }
 
                     if (protocol instanceof RipProtocol) {
                         return {
                             ...base,
                             rip: {
+                                version: protocol.version,
+                                noAutoSummary: protocol.noAutoSummary,
                                 networks: protocol.networks.map((network) => ({
                                     address: network.address
                                 }))
@@ -497,6 +558,35 @@ export class TopologyStore implements vscode.Disposable {
                                     passiveInterfaces: { ...process.passiveInterfaces }
                                 }))
                             }
+                        };
+                    }
+                    if (protocol instanceof DhcpProtocol) {
+                        return {
+                            ...base,
+                            dhcp: protocol.pools.map(pool => ({
+                                name: pool.name,
+                                interfaceName: pool.interfaceName,
+                                network: pool.network,
+                                subnetMask: pool.subnetMask,
+                                defaultRouter: pool.defaultRouter,
+                                dnsServer: pool.dnsServer,
+                                excludedAddresses: pool.excludedAddresses
+                                    ? [...pool.excludedAddresses]
+                                    : undefined
+                            }))
+                        };
+                    }
+
+                    if (protocol instanceof StaticRouteProtocol) {
+                        return {
+                            ...base,
+                            staticRoutes: protocol.routes.map((route) => ({
+                                destination: route.destination,
+                                subnetMask: route.subnetMask,
+                                nextHop: route.nextHop,
+                                outgoingInterface: route.outgoingInterface,
+                                administrativeDistance: route.administrativeDistance
+                            }))
                         };
                     }
 
@@ -911,7 +1001,7 @@ export class TopologyStore implements vscode.Disposable {
 
         const generatedDirectory = vscode.Uri.joinPath(
             topologyDirectory,
-            "Generated Configs"
+            configFolders.generate
         );
 
         await this.fileWriter.createDirectory(generatedDirectory);
@@ -964,4 +1054,24 @@ export class TopologyStore implements vscode.Disposable {
             });
         }
     }
+
+    public async getTopologyConfigDirectory(
+        topologyId: string,
+        mode: "generate" | "write"
+    ): Promise<vscode.Uri> {
+        const topology = await this.loadTopology(topologyId);
+        const topologyDirectory = await this.getTopologyDirectory(topology);
+
+        const folderName = configFolders[mode];
+
+        const configDirectory = vscode.Uri.joinPath(
+            topologyDirectory,
+            folderName
+        );
+
+        await this.fileWriter.createDirectory(configDirectory);
+
+        return configDirectory;
+    }
+
 }

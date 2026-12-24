@@ -24,6 +24,8 @@ export class CiscoIosProtocolParser {
   private currentVlan: VlanConfiguration | undefined;
   private currentOspf: OspfProcessConfiguration | undefined;
   private currentRip = false;
+  private ripVersion: number | undefined;
+  private ripSelectionSeen = false;
   private blocked = false;
 
   public constructor(private readonly deviceType: DeviceType, deviceId: string) {
@@ -54,7 +56,7 @@ export class CiscoIosProtocolParser {
     return [
       ...(this.vlan.vlans.length ? [this.vlan] : []),
       ...(this.ospf.processes.length ? [this.ospf] : []),
-      ...(this.rip.networks.length ? [this.rip] : []),
+      ...(this.ripSelectionSeen ? [this.rip] : []),
       ...(this.routes.routes.length ? [this.routes] : [])
     ];
   }
@@ -89,6 +91,11 @@ export class CiscoIosProtocolParser {
       if (this.deviceType !== DeviceType.Router) {
         report("error", "RIP requires a router in the H1c model.");
       } else {
+        if (!this.ripSelectionSeen) {
+          this.rip.noAutoSummary = false;
+        }
+
+        this.ripSelectionSeen = true;
         this.currentRip = true;
         this.blocked = false;
       }
@@ -153,7 +160,7 @@ export class CiscoIosProtocolParser {
       return true;
     }
     if (childCommand) {
-      report("error", `Der Befehl benötigt einen passenden VLAN- oder OSPF-Abschnitt: ${command}`);
+      report("error", `Der Befehl benötigt einen passenden VLAN-, RIP- oder OSPF-Abschnitt: ${command}`);
       return true;
     }
     return false;
@@ -197,7 +204,21 @@ export class CiscoIosProtocolParser {
   }
 
   private parseRip(command: string, report: ReportDiagnostic): void {
-    if (command === "version 2" || command === "no auto-summary") {
+    const versionMatch = /^version\s+([12])$/.exec(command);
+
+    if (versionMatch) {
+      if (this.ripVersion !== undefined) {
+        report("error", "Die RIP-Version wurde bereits definiert.");
+        return;
+      }
+
+      this.ripVersion = Number(versionMatch[1]);
+      this.rip.version = Number(versionMatch[1]) as 1 | 2;
+      return;
+    }
+
+    if (command === "no auto-summary") {
+      this.rip.noAutoSummary = true;
       return;
     }
 
@@ -208,21 +229,30 @@ export class CiscoIosProtocolParser {
         address: match[1]
       };
 
-      if (!this.rip.networks.some(
+      if (this.rip.networks.some(
         (item) => item.address === network.address
       )) {
-        this.rip.networks.push(network);
+        report(
+          "error",
+          `Doppelte RIP-Netzwerkanweisung: ${network.address} wurde bereits definiert.`
+        );
+        return;
       }
 
+      this.rip.networks.push(network);
       return;
     }
 
     if (/^version(?:\s|$)/.test(command)) {
-      report("error", "RIP unterstützt hier nur: version 2.");
-    } else if (/^no\s+auto-summary$/.test(command)) {
-      return;
+      report(
+        "error",
+        "Ungültige RIP-Version. Erwartet: version 1 oder version 2."
+      );
     } else if (/^network(?:\s|$)/.test(command)) {
-      report("error", "Ungültiges RIP-Netzwerk. Erwartet: network <IPv4-Adresse>.");
+      report(
+        "error",
+        "Ungültiges RIP-Netzwerk. Erwartet: network <IPv4-Adresse>."
+      );
     } else {
       report("warning", `Nicht unterstützter RIP-Befehl: ${command}`);
     }
@@ -230,7 +260,16 @@ export class CiscoIosProtocolParser {
 
   private parseOspf(command: string, process: OspfProcessConfiguration, report: ReportDiagnostic): void {
     let match = /^router-id\s+(\S+)$/.exec(command);
+
     if (match && isIpv4(match[1])) {
+      if (process.routerId !== undefined) {
+        report(
+          "error",
+          "Die OSPF-Router-ID wurde bereits definiert."
+        );
+        return;
+      }
+
       process.routerId = match[1];
       return;
     }
@@ -238,9 +277,20 @@ export class CiscoIosProtocolParser {
     if (match && isIpv4(match[1]) && isWildcardMask(match[2]) && isArea(match[3])) {
       const area = normalizeArea(match[3]);
       const network = { address: match[1], wildcardMask: match[2], area };
-      if (!process.networks.some((item) => JSON.stringify(item) === JSON.stringify(network))) {
-        process.networks.push(network);
+      if (process.networks.some(
+        (item) =>
+          item.address === network.address &&
+          item.wildcardMask === network.wildcardMask &&
+          item.area === network.area
+      )) {
+        report(
+          "error",
+          `Doppelte OSPF-Netzwerkanweisung: ${network.address} ${network.wildcardMask} area ${network.area} wurde bereits definiert.`
+        );
+        return;
       }
+
+      process.networks.push(network);
       return;
     }
     match = /^(no\s+)?passive-interface\s+(\S+)$/.exec(command);
@@ -276,7 +326,9 @@ export function parseSwitchport(command: string, networkInterface: NetworkInterf
   }
   const settings = networkInterface.switchport ?? {};
   let match = /^switchport\s+mode\s+(access|trunk)$/.exec(command);
-  if (match) {
+  if (/^(no\s+)?switchport\s+nonegotiate$/.test(command)) {
+    settings.nonegotiate = !command.startsWith("no");
+  } else if (match) {
     settings.mode = match[1] as "access" | "trunk";
   } else if ((match = /^switchport\s+(access\s+vlan|trunk\s+native\s+vlan)\s+(\d+)$/.exec(command))) {
     if (!integerInRange(match[2], 1, 4094)) {
@@ -310,14 +362,14 @@ export function parseSwitchport(command: string, networkInterface: NetworkInterf
       settings.allowedVlans = value === "all" ? undefined : vlans;
     }
   } else if (command !== "switchport") {
-    const known = /^switchport\s+(?:mode|access\s+vlan|trunk\s+(?:native\s+vlan|allowed\s+vlan))(?:\s|$)/.test(command);
+    const known = /^switchport\s+(?:mode|access\s+vlan|trunk\s+(?:native\s+vlan|allowed\s+vlan)|nonegotiate)(?:\s|$)/.test(command);
     report(known ? "error" : "warning", `Invalid or unsupported switchport command: ${command}`);
     return;
   }
   networkInterface.switchport = settings;
 }
 
-function parseVlanList(value: string): number[] | undefined {
+export function parseVlanList(value: string): number[] | undefined {
   if (value === "all") {
     return Array.from({ length: 4094 }, (_, index) => index + 1);
   }

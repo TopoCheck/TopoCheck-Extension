@@ -35,7 +35,7 @@ suite("Cisco IOS diagnostics and recovery", () => {
   test("reports unknown syntax and skips banner text without executing it", () => {
     const result = parseCiscoConfig(fixture("unknown-syntax.cfg"), options);
     assert.deepStrictEqual(result.diagnostics.map((d) => [d.line, d.severity]),
-      [2, 4, 9, 12].map((line) => [line, "warning"]));
+      [2, 4, 9].map((line) => [line, "warning"]));
     assert.strictEqual(result.device?.hostname, "WarningRouter");
     assert.strictEqual(result.device?.interfaces[0].description, "StillParsed");
     assert.strictEqual(result.device?.interfaces[1].ipAddress, "10.0.0.1");
@@ -90,9 +90,11 @@ suite("Cisco IOS diagnostics and recovery", () => {
     const broken = parseCiscoConfig("hostname R1\nbanner motd #\nhostname Hidden", options);
     assert.strictEqual(broken.device?.hostname, "R1");
     assert.deepStrictEqual(broken.diagnostics.map((d) => [d.line, d.severity]),
-      [[2, "warning"], [2, "error"]]);
+      [[2, "error"]]);
+    assert.match(broken.diagnostics[0].message, /Banner/);
     const inline = parseCiscoConfig("hostname R1\nbanner motd #Notice#\ninterface Loopback0", options);
-    assert.strictEqual(inline.diagnostics.length, 1);
+    assert.deepStrictEqual(inline.diagnostics, []);
+    assert.strictEqual(inline.device?.banner, "Notice");
     assert.strictEqual(inline.device?.interfaces.length, 1);
   });
 

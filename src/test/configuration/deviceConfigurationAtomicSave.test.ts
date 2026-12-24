@@ -54,7 +54,7 @@ suite("H2c atomic save", () => {
         await store.addConnection(topology.id, device.interfaces[0].id, peer.interfaces[0].id);
         topology = await store.loadTopology(topology.id);
         device = topology.devices.find((item) => item.id === device.id)!;
-        file = vscode.Uri.joinPath(uri, `${topology.id}.json`);
+        file = vscode.Uri.joinPath(uri, topology.name, "topology.json");
         before = await vscode.workspace.fs.readFile(file);
         writes = 0; renames = 0;
         store.onDidChangeTopology((event) => {
@@ -71,7 +71,7 @@ suite("H2c atomic save", () => {
     async function assertUnchanged(): Promise<void> {
         assert.deepStrictEqual(await vscode.workspace.fs.readFile(file), before);
         assert.deepStrictEqual(events, []);
-        assert.ok((await vscode.workspace.fs.readDirectory(uri)).every(([name]) => !name.endsWith(".tmp")));
+        assert.ok((await vscode.workspace.fs.readDirectory(vscode.Uri.joinPath(uri, topology.name))).every(([name]) => !name.endsWith(".tmp")));
     }
 
     test("Saves the whole configuration once and emits exactly one event after replacement", async () => {
@@ -161,6 +161,6 @@ suite("H2c atomic save", () => {
         assert.strictEqual(renames, 2);
         const observed = await Promise.all(eventReads);
         assert.ok(observed.every((bytes) => JSON.parse(Buffer.from(bytes).toString("utf8")).devices.length === 2));
-        assert.ok((await vscode.workspace.fs.readDirectory(uri)).every(([name]) => !name.endsWith(".tmp")));
+        assert.ok((await vscode.workspace.fs.readDirectory(vscode.Uri.joinPath(uri, topology.name))).every(([name]) => !name.endsWith(".tmp")));
     });
 });

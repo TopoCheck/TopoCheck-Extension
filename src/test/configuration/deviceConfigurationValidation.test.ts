@@ -19,7 +19,10 @@ suite("H2c field validation (without VS Code or DOM)", () => {
         const draft = configurationOf(device);
         draft.hostname = " R2 ";
         Object.assign(draft.interfaces[0], { ipAddress: " 192.168.1.10 ", subnetMask: " 255.255.255.0 " });
-        draft.protocols = [{ type: ProtocolType.Ospf, enabled: true }];
+        draft.protocols = [{ type: ProtocolType.Ospf, enabled: true, ospf: { processes: [{
+            processId: 1, passiveInterfaceDefault: false, passiveInterfaces: {},
+            networks: [{ address: "192.168.1.0", wildcardMask: "0.0.0.255", area: "0" }]
+        }] } }];
         const before = JSON.stringify({ device, draft });
         assert.deepStrictEqual(validateDeviceConfiguration(device, draft, ["R3"]), []);
         assert.strictEqual(JSON.stringify({ device, draft }), before);
@@ -86,7 +89,7 @@ suite("H2c field validation (without VS Code or DOM)", () => {
         assert.strictEqual(validateDeviceConfiguration(device, draft)[0].code, "protocol-incompatible");
         assert.deepStrictEqual(validateDeviceConfiguration({ ...device, type: "switch" }, draft), []);
         assert.strictEqual(validateDeviceConfiguration({ ...device, type: "pc" }, draft)[0].code, "protocol-incompatible");
-        draft.protocols = [{ type: ProtocolType.Ospf, enabled: true }, { type: ProtocolType.Ospf, enabled: false }];
+        draft.protocols = [{ type: ProtocolType.Ospf, enabled: false }, { type: ProtocolType.Ospf, enabled: false }];
         assert.strictEqual(validateDeviceConfiguration(device, draft)[0].field, "protocols.1.type");
         assert.strictEqual(validateDeviceConfiguration(device, draft)[0].code, "protocol-duplicate");
     });

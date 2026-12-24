@@ -1,5 +1,5 @@
 import { InterfaceType } from "./interfaceType";
-import { SwitchportConfiguration } from "./ciscoProtocols";
+import { ChannelGroupConfiguration, PortSpanningTreeConfiguration, SwitchportConfiguration } from "./ciscoProtocols";
 import { isValidIpv4Address, isValidSubnetMask } from "./ipv4";
 
 export interface NetworkInterfaceData {
@@ -8,6 +8,8 @@ export interface NetworkInterfaceData {
   type: InterfaceType;
   description?: string;
   switchport?: SwitchportConfiguration;
+  channelGroup?: ChannelGroupConfiguration;
+  spanningTree?: PortSpanningTreeConfiguration;
   enabled?: boolean;
   ipAddress?: string;
   subnetMask?: string;
@@ -21,6 +23,8 @@ export class NetworkInterface {
   public readonly type: InterfaceType;
   public description: string | undefined;
   public switchport: SwitchportConfiguration | undefined;
+  public channelGroup: ChannelGroupConfiguration | undefined;
+  public spanningTree: PortSpanningTreeConfiguration | undefined;
   public enabled: boolean;
   public ipAddress: string | undefined;
   public subnetMask: string | undefined;
@@ -36,6 +40,8 @@ export class NetworkInterface {
       ...data.switchport,
       allowedVlans: data.switchport.allowedVlans?.slice()
     };
+    this.channelGroup = data.channelGroup && { ...data.channelGroup };
+    this.spanningTree = data.spanningTree && { ...data.spanningTree };
     this.enabled = data.enabled ?? true;
 
     if (data.ipAddress === undefined && data.subnetMask === undefined) {

@@ -4,5 +4,7 @@ export enum InterfaceType {
   GigabitEthernet = "gigabit-ethernet",
   FastEthernet = "fast-ethernet",
   Loopback = "loopback",
-  Vlan = "vlan"
+  Vlan = "vlan",
+  /** Logisches EtherChannel-Interface (interface Port-channel<n>). */
+  PortChannel = "port-channel"
 }
